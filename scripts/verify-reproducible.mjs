@@ -86,7 +86,7 @@ const KNOWN_STEMS = [
   'client', 'components-chunk', 'index', 'locale-tables', 'locale-tables-chunk',
   'components/canvas', 'components/diagnostics', 'components/ecommerce', 'components/gallery',
   'components/image', 'components/outfit', 'components/ppt', 'components/prompt',
-  'components/skills', 'components/storage', 'components/templates', 'components/video',
+  'components/music', 'components/skills', 'components/storage', 'components/templates', 'components/video',
 ]
 
 /**

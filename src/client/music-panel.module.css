@@ -403,6 +403,10 @@
 
 @media (max-width: 780px) {
   .workspace { display: flex; flex-direction: column; overflow-y: auto; }
+  /* In the narrow single-column layout the workspace itself scrolls. Children
+     must keep their natural height; allowing flex to shrink them leaves the
+     composer footer and history pane painted over the content below. */
+  .modeRail, .composer, .stage { flex: none; }
   .modeRail { flex-direction: row; overflow-x: auto; padding: 10px; }
   .railTitle { display: none; }
   .modeButton { min-width: 108px; }
