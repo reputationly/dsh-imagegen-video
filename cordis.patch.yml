@@ -6,6 +6,8 @@
       name: '@q253595422/dsh-imagegen-video/image'
     - id: imagegen-video
       name: '@q253595422/dsh-imagegen-video/video'
+    - id: imagegen-music
+      name: '@q253595422/dsh-imagegen-video/music'
     - id: imagegen-canvas
       name: '@q253595422/dsh-imagegen-video/canvas'
     - id: imagegen-gallery

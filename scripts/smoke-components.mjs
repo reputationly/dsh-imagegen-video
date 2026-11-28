@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 
-const features = ['image', 'video', 'canvas', 'gallery', 'templates', 'skills', 'ppt', 'ecommerce', 'outfit', 'prompt', 'storage', 'diagnostics']
+const features = ['image', 'video', 'music', 'canvas', 'gallery', 'templates', 'skills', 'ppt', 'ecommerce', 'outfit', 'prompt', 'storage', 'diagnostics']
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 const ctx = new Context()
@@ -33,7 +33,7 @@ assert.equal(active.size, features.length)
 for (const fiber of fibers.values()) await fiber.dispose()
 assert.equal(active.size, 0)
 assert.equal(mounted.size, 0)
-console.log('PASS: 12 real Cordis components mount, unload independently, remount and clean up')
+console.log('PASS: 13 real Cordis components mount, unload independently, remount and clean up')
 
 // Exercise the actual root composition and tool registrations, not only route fixtures.
 const core = await import('../lib/index.js')

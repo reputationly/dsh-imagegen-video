@@ -336,6 +336,10 @@ export { describeVideoModel, durationsOf, normalizeVideoResolution, parseVideoRe
 export { applyPlan, hasMotion, looksChinese, MAX_PLANNED_PROMPT_CHARS, MAX_PROMPT_CHARS, parsePlanAnswer, planVideo, planVideoLocally, requirePrompt, VideoPlanError, type ChatCompleter, type VideoPlan, type VideoPlanInput } from './video-director.ts'
 export { appendVideoHistory, backfillVideoPosters, clearVideoHistory, listVideoHistory, readVideoFile, removeVideoHistory, VIDEO_HISTORY_MAX } from './video-store.ts'
 export { VideoTaskQueue } from './video-task-queue.ts'
+export { generateMusic, MusicGenError, cancelRemoteMusic } from './music-engine.ts'
+export { routeMusic, executionMusicDecision, alternateMusicRequest, validateMusicIntent, musicTaskBody, lyricUnits, MUSIC_PRICE_CNY, MUSIC2_LYRIC_UNITS_MAX } from './music-model-catalog.ts'
+export { appendMusicHistory, clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory, readPendingMusicTasks, writePendingMusicTask, removePendingMusicTask, MUSIC_HISTORY_MAX } from './music-store.ts'
+export { MusicTaskQueue } from './music-task-queue.ts'
 export { promptCharLimit } from './model-catalog.ts'
 export { generateListingCopy, listingTitleLimit } from './listing-copy.ts'
 export { analyzeLayers, normalizeLayerPlan, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
@@ -754,7 +758,7 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
     const channels = gateway === undefined ? [] : [{ ...gateway, apiKey: gatewayKey, resolveApiKey: () => reloadGatewayKey() }]
     const defaultChannelId = gateway?.id ?? ''
     const imageEntries = entriesOfKind(snapshot.entries, 'images')
-    const videoEntries = entriesOfKind(snapshot.entries, 'videos_task')
+    const videoEntries = entriesOfKind(snapshot.entries, 'videos_task').filter(entry => entry.operation === 'generate_video')
     const defaultModel = selectDefaultAlias(imageEntries, typeof value.defaultModel === 'string' ? value.defaultModel.trim() : '')
     // 视频默认模型与图像分开比较：一个过期的 defaultVideoModel 不能漏到图像路径上。
     const defaultVideoModel = selectDefaultAlias(videoEntries, typeof value.defaultVideoModel === 'string' ? value.defaultVideoModel.trim() : '')
@@ -1217,7 +1221,8 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
             version: snapshot.version,
             fetchedAt: snapshot.fetchedAt,
             image: modelOptionsOf(entriesOfKind(snapshot.entries, 'images')),
-            video: modelOptionsOf(entriesOfKind(snapshot.entries, 'videos_task')),
+            video: modelOptionsOf(entriesOfKind(snapshot.entries, 'videos_task').filter(entry => entry.operation === 'generate_video')),
+            music: modelOptionsOf(entriesOfKind(snapshot.entries, 'videos_task').filter(entry => entry.operation === 'generate_music')),
           }
         }
         const routes = makeRoutes({

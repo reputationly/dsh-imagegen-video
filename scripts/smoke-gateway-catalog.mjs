@@ -50,6 +50,18 @@ const VIDEO = {
   default: false,
 }
 
+const MUSIC = {
+  id: 'generate_music:music2',
+  operation: 'generate_music',
+  model: 'music2',
+  displayName: { zh: '标准音乐', en: 'Standard music' },
+  description: { zh: '', en: '' },
+  transport: { kind: 'videos_task' },
+  taskTypes: ['t2m', 'cover'],
+  limits: { maxReferenceImages: 0, maxDurationSeconds: 300, maxInputBytes: 0 },
+  default: true,
+}
+
 const UPSCALE = {
   id: 'upscale:relayvsr',
   operation: 'upscale',
@@ -72,13 +84,14 @@ const CHAT = {
   default: true,
 }
 
-const ENTRIES = [IMAGE, VIDEO, UPSCALE, CHAT]
+const ENTRIES = [IMAGE, VIDEO, MUSIC, UPSCALE, CHAT]
 
-await check('网关渠道只带图像与视频条目，超分与对话不进渠道', () => {
+await check('网关渠道只带图像、视频与音乐条目，超分与对话不进渠道', () => {
   const channel = gatewayChannel({ entries: ENTRIES, baseURL: 'https://gw.example/v1' })
   assert.equal(channel.id, GATEWAY_CHANNEL_ID)
   assert.deepEqual(channel.models, [{ alias: 'H3 图像增强', id: 'minimax-h3-image-enhanced' }])
   assert.deepEqual(channel.videoModels, [{ alias: 'H3 2K', id: 'minimax-h3-2k' }])
+  assert.deepEqual(channel.musicModels, [{ alias: '标准音乐', id: 'music2' }])
   // 密钥不在渠道对象里：提交时才按凭据名去取。
   assert.equal(JSON.stringify(channel).includes('sk-'), false)
 })
@@ -156,6 +169,17 @@ await check('宿主说 ready 但没有图像 / 视频条目时，本插件看到
   assert.equal(hasRenderableEntries(snapshot.entries), false)
 })
 
+await check('只有音乐条目的目录对插件仍是 ready，不会被误判为空', () => {
+  const host = {
+    media: () => ({ status: 'ready', version: 'v1', fetchedAt: 1, entries: [MUSIC] }),
+    refresh: async () => undefined,
+    endpoint: () => ({ baseURL: 'https://gw.example/v1', credential: 'AURORA_API_KEY' }),
+  }
+  const snapshot = pluginSnapshotOf(host)
+  assert.equal(snapshot.status, 'ready')
+  assert.equal(hasRenderableEntries(snapshot.entries), true)
+})
+
 await check('宿主状态原样透传，含失败原因', () => {
   for (const status of ['loading', 'signed-out', 'unauthorized', 'kyc-required', 'rate-limited', 'unreachable']) {
     const host = {
@@ -205,7 +229,7 @@ function routeHandler (routes, path) {
   return route.handler
 }
 
-const SNAPSHOT = { status: 'ready', version: 'v1', fetchedAt: 7, image: [{ model: 'minimax-h3-image-enhanced', label: 'H3 图像增强', isDefault: true }], video: [{ model: 'minimax-h3-2k', label: 'H3 2K', isDefault: false }] }
+const SNAPSHOT = { status: 'ready', version: 'v1', fetchedAt: 7, image: [{ model: 'minimax-h3-image-enhanced', label: 'H3 图像增强', isDefault: true }], video: [{ model: 'minimax-h3-2k', label: 'H3 2K', isDefault: false }], music: [{ model: 'music2', label: '标准音乐', isDefault: true }] }
 
 await check('目录路由返回宿主快照', async () => {
   const routes = makeRoutes({ settings: {}, resolve: () => ({ apiUrl: '', apiKey: '' }), gateway: { snapshot: () => SNAPSHOT, refresh: async () => SNAPSHOT } })

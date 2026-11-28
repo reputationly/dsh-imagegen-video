@@ -115,6 +115,8 @@ export interface GatewayCatalogSnapshot {
   readonly image: readonly GatewayModelOption[]
   /** 可渲染的视频模型。 */
   readonly video: readonly GatewayModelOption[]
+  /** 可渲染的音乐模型；仅用于状态与诊断，用户界面不做模型选择。 */
+  readonly music?: readonly GatewayModelOption[]
 }
 
 /** 状态条之外，工作台还要用的一项模型信息。 */
@@ -313,6 +315,20 @@ export const VIDEO_API = {
    * the planner decided BEFORE minutes of render time are spent.
    */
   plan: '/api/dsh-imagegen/video/plan',
+} as const
+
+/** Music task and history endpoints. Music follows the same async-task contract as video. */
+export const MUSIC_API = {
+  submit: '/api/dsh-imagegen/music/tasks/submit',
+  list: '/api/dsh-imagegen/music/tasks/list',
+  get: '/api/dsh-imagegen/music/tasks/get',
+  cancel: '/api/dsh-imagegen/music/tasks/cancel',
+  retry: '/api/dsh-imagegen/music/tasks/retry',
+  writeLyrics: '/api/dsh-imagegen/music/write-lyrics',
+  historyList: '/api/dsh-imagegen/music/history/list',
+  historyRemove: '/api/dsh-imagegen/music/history/remove',
+  historyClear: '/api/dsh-imagegen/music/history/clear',
+  file: '/api/dsh-imagegen/music/file',
 } as const
 
 /**
@@ -951,6 +967,125 @@ export interface CodeRenderApiResult {
 
 /** `video` renders an MP4 here; `image` renders a PNG here. */
 export type CodeTarget = 'video' | 'image'
+
+
+/** The play modes exposed by the music workbench. M1 ships `song`; the rest are routed seams. */
+export type MusicPlay = 'song' | 'instrumental' | 'cover' | 'score' | 'video-bgm'
+
+/** The two user-facing cost/quality tiers for writing a song. */
+export type MusicTier = 'standard' | 'master'
+
+/** One request to render music. The client never names an upstream music model. */
+export interface MusicGenerateRequest {
+  play: MusicPlay
+  /** Cost/result tier chosen by the user. */
+  tier?: MusicTier
+  /** Musical style / scene description. */
+  prompt: string
+  /** Structured lyrics. Empty means instrumental or provider-decided vocals where supported. */
+  lyrics?: string
+  /** Explicit instrumental intent. */
+  instrumental?: boolean
+  /** Desired duration in seconds. */
+  durationSeconds?: number
+  /** Whether duration is a hard requirement (exact) or only a target. */
+  durationMode?: 'flexible' | 'exact'
+  bpm?: number
+  keyScale?: string
+  vocalLanguage?: string
+  seed?: number
+  /** Owning gateway channel; omitted uses the default/first channel. */
+  channelId?: string
+  /** Resolved channel name recorded on history entries. */
+  channel?: string
+  /** Upstream model id chosen by the host routing layer. Never supplied by the browser. */
+  upstream?: string
+  /** RMB estimate for the final route, recorded for honest history. */
+  priceCny?: number
+  /** Reattach to an already submitted remote task after a host restart. */
+  resume?: { taskId: string; submittedAt: number }
+}
+
+/** One generated audio file as persisted and served by the host. */
+export interface MusicAudioAsset {
+  /** Same-origin host file URL used by the player. */
+  url: string
+  /** Original provider URL before persistence, retained for provenance. */
+  sourceUrl?: string
+  mime: string
+  bytes?: number
+  duration?: number
+}
+
+/** Host-side engine result before it is reduced for the wire. */
+export interface MusicGenerateResult {
+  audios: MusicAudioAsset[]
+  history?: MusicHistoryEntry[]
+  /** Editable ABC score returned by the YuE2 route, when present. */
+  scoreAbc?: string
+  /** Final internal route; visible in details/diagnostics, not a picker. */
+  model?: string
+  priceCny?: number
+  durationSeconds?: number
+  /** Persistence failure after audio was successfully generated. */
+  historyError?: string
+}
+
+/** One row of the persistent music history. */
+export interface MusicHistoryEntry {
+  id: string
+  createdAt: number
+  title: string
+  play: MusicPlay
+  tier?: MusicTier
+  prompt: string
+  lyrics?: string
+  instrumental?: boolean
+  durationSeconds?: number
+  durationMode?: 'flexible' | 'exact'
+  bpm?: number
+  keyScale?: string
+  vocalLanguage?: string
+  seed?: number
+  channel?: string
+  model?: string
+  priceCny?: number
+  audios: MusicAudioAsset[]
+  scoreAbc?: string
+  upstreamTaskId?: string
+}
+
+/** Internal queue state for one music render. */
+export interface MusicTask {
+  id: string
+  request: MusicGenerateRequest
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  error?: string
+  result?: MusicGenerateResult
+  remoteTaskId?: string
+  resumedAt?: number
+}
+
+/** The browser-facing queue row, with the finished audio inlined for immediate playback. */
+export interface MusicTaskSummary extends Omit<MusicTask, 'result'> {
+  resultAvailable: boolean
+  resultUrl?: string
+  resultAudio?: MusicAudioAsset
+  resultEntryId?: string
+  resultScoreAbc?: string
+  /** Present when audio generated successfully but local history persistence failed. */
+  resultHistoryError?: string
+}
+
+/** Accepted payloads for the free lyric-writing helper. */
+export interface MusicLyricsRequest {
+  topic: string
+  language?: string
+  style?: string
+}
 
 /** A client → host video generation request (what the panel collects). */
 export interface VideoGenerateRequest {
@@ -2688,6 +2823,8 @@ export interface ChannelConfig {
    * on channels configured before video support: an absent list is empty.
    */
   videoModels?: ModelMapping[]
+  /** Music model catalog. Internal routing may use it for availability diagnostics; users never pick from it. */
+  musicModels?: ModelMapping[]
 }
 
 export type GenerationTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
@@ -2720,6 +2857,9 @@ export type DiagnosticPhase =
   // "the render never started" and "the status endpoint stopped answering" are
   // different problems, and the image phases cannot express that difference.
   | 'video-submit' | 'video-poll' | 'video-download'
+  // Music is the same submit → poll → download shape, kept as separate phases
+  // so a gateway/task failure can be told apart without reading model names.
+  | 'music-submit' | 'music-poll' | 'music-download'
   // Reference media for providers that only accept public HTTPS URLs has to be
   // uploaded before the submit; that leg fails on its own terms (size, format,
   // expiry) and needs its own phase to be readable.
