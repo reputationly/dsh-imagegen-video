@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
-import type { MusicGenerateRequest, MusicHistoryEntry, MusicTaskSummary, MusicTier } from '../protocol.ts'
+import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier } from '../protocol.ts'
 import { alternateMusicRequest, formatPriceCny, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 
@@ -51,6 +51,7 @@ function routeReason(model: string, precise: boolean): string {
 }
 
 export function MusicPanel({ api, active = true }: MusicPanelProps) {
+  const [play, setPlay] = useState<MusicPlay>('song')
   const [tier, setTier] = useState<MusicTier>('standard')
   const [prompt, setPrompt] = useState('')
   const [lyrics, setLyrics] = useState('')
@@ -76,18 +77,18 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const draft = useMemo<MusicGenerateRequest>(() => {
     const durationSeconds = numericInput(duration)
     return {
-      play: 'song',
-      tier,
+      play,
+      tier: play === 'instrumental' ? undefined : tier,
       prompt: prompt.trim(),
-      lyrics,
-      ...instrumental ? { instrumental: true } : {},
+      ...play === 'instrumental' ? {} : { lyrics },
+      ...instrumental || play === 'instrumental' ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
       ...tier === 'master' || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
       ...tier === 'master' || vocalLanguage.trim() === '' ? {} : { vocalLanguage: vocalLanguage.trim() },
       ...numericInput(seed) === undefined ? {} : { seed: Math.trunc(numericInput(seed) ?? 0) },
     }
-  }, [tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed])
+  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed])
   const route = useMemo(() => routeMusic(draft), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
@@ -242,7 +243,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
 
   const modes = [
     { id: 'song', name: tt('music.mode.song'), hint: tt('music.mode.songHint'), enabled: true },
-    { id: 'instrumental', name: tt('music.mode.instrumental'), hint: tt('music.mode.comingHint'), enabled: false },
+    { id: 'instrumental', name: tt('music.mode.instrumental'), hint: tt('music.mode.instrumentalHint'), enabled: true },
     { id: 'cover', name: tt('music.mode.cover'), hint: tt('music.mode.comingHint'), enabled: false },
     { id: 'score', name: tt('music.mode.score'), hint: tt('music.mode.comingHint'), enabled: false },
   ]
@@ -252,7 +253,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       <nav className={css.modeRail} aria-label={tt('music.nav')}> 
         <h2 className={css.railTitle}>{tt('music.nav')}</h2>
         {modes.map(mode => (
-          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === 'song' ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')}>
+          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')} onClick={() => { if (mode.enabled) setPlay(mode.id as MusicPlay) }}>
             <span className={css.modeName}>{mode.name}</span>
             <span className={css.modeHint}>{mode.hint}</span>
           </button>
@@ -262,15 +263,16 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       <section className={css.composer} aria-label={tt('music.composer')}>
         <div className={css.composerScroll}>
           <div className={css.titleBlock}>
-            <h2 className={css.title}>{tt('music.title')}</h2>
-            <p className={css.subtitle}>{tt('music.subtitle')}</p>
+            <h2 className={css.title}>{play === 'instrumental' ? tt('music.title.instrumental') : tt('music.title')}</h2>
+            <p className={css.subtitle}>{play === 'instrumental' ? tt('music.subtitle.instrumental') : tt('music.subtitle')}</p>
           </div>
 
           <div className={css.field}>
             <div className={css.labelRow}><label className={css.label} htmlFor="music-prompt">{tt('music.prompt.label')}</label></div>
-            <textarea id="music-prompt" className={`${css.textarea} ${css.promptBox}`} value={prompt} onChange={event => { setPrompt(event.target.value) }} placeholder={tt('music.prompt.placeholder')} />
+            <textarea id="music-prompt" className={`${css.textarea} ${css.promptBox}`} value={prompt} onChange={event => { setPrompt(event.target.value) }} placeholder={play === 'instrumental' ? tt('music.prompt.instrumentalPlaceholder') : tt('music.prompt.placeholder')} />
           </div>
 
+          {play === 'song' ? (
           <div className={css.field}>
             <div className={css.labelRow}>
               <label className={css.label} htmlFor="music-lyrics">{tt('music.lyrics.label')}</label>
@@ -286,7 +288,9 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             </div>
             {route.model === 'music2' && units > MUSIC2_LYRIC_UNITS_MAX ? <div className={css.warning}>{tt('music.lyrics.tooLong', { max: MUSIC2_LYRIC_UNITS_MAX })}</div> : null}
           </div>
+          ) : null}
 
+          {play === 'song' ? (
           <div className={css.field}>
             <div className={css.label}>{tt('music.tier.label')}</div>
             <div className={css.tierGrid} role="radiogroup" aria-label={tt('music.tier.label')}>
@@ -300,11 +304,14 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               </button>
             </div>
           </div>
+          ) : null}
 
+          {play === 'song' ? (
           <label className={css.checkRow}>
             <input type="checkbox" checked={instrumental} disabled={tier === 'master'} onChange={event => { setInstrumental(event.target.checked) }} />
             <span>{tt('music.instrumental')}</span>
           </label>
+          ) : null}
 
           <details className={css.advanced}>
             <summary>{tt('music.advanced')}</summary>
@@ -349,7 +356,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
         </div>
         <footer className={css.composerFooter}>
           <button type="button" className={css.submit} disabled={busy || prompt.trim() === ''} onClick={() => { void submit() }}>
-            {busy ? tt('music.submitting') : tt('music.submit', { price: formatPriceCny(route.priceCny) })}
+            {busy ? tt('music.submitting') : tt(play === 'instrumental' ? 'music.submit.instrumental' : 'music.submit', { price: formatPriceCny(route.priceCny) })}
           </button>
         </footer>
       </section>
