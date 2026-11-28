@@ -68,6 +68,14 @@ export class MusicTaskQueue {
           ...(request.keyScale ?? '').trim() === '' ? {} : { keyScale: request.keyScale },
           ...(request.vocalLanguage ?? '').trim() === '' ? {} : { vocalLanguage: request.vocalLanguage },
           ...request.seed === undefined ? {} : { seed: request.seed },
+          ...request.referenceAudioName === undefined ? {} : { referenceAudioName: request.referenceAudioName },
+          ...request.coverMode === undefined ? {} : { coverMode: request.coverMode },
+          ...request.coverStrength === undefined ? {} : { coverStrength: request.coverStrength },
+          ...(request.abc ?? '').trim() === '' ? {} : { abc: request.abc },
+          // referenceAudio bytes are input-only and intentionally not written here:
+          // pending state exists to resume polling without repaying, not to mirror
+          // a multi-megabyte upload into JSON. A post-restart retry asks the user
+          // to choose the source again instead of silently rendering nothing.
           ...request.priceCny === undefined ? {} : { priceCny: request.priceCny },
         },
       }).catch(error => {
@@ -162,6 +170,10 @@ export class MusicTaskQueue {
           ...(entry.request.keyScale ?? '').trim() === '' ? {} : { keyScale: entry.request.keyScale },
           ...(entry.request.vocalLanguage ?? '').trim() === '' ? {} : { vocalLanguage: entry.request.vocalLanguage },
           ...entry.request.seed === undefined ? {} : { seed: entry.request.seed },
+          ...entry.request.referenceAudioName === undefined ? {} : { referenceAudioName: entry.request.referenceAudioName },
+          ...entry.request.coverMode === undefined ? {} : { coverMode: entry.request.coverMode },
+          ...entry.request.coverStrength === undefined ? {} : { coverStrength: entry.request.coverStrength },
+          ...(entry.request.abc ?? '').trim() === '' ? {} : { abc: entry.request.abc },
           ...entry.request.priceCny === undefined ? {} : { priceCny: entry.request.priceCny },
           ...entry.channelId === undefined ? {} : { channelId: entry.channelId },
           channel: entry.channelName,

@@ -337,7 +337,7 @@ export { applyPlan, hasMotion, looksChinese, MAX_PLANNED_PROMPT_CHARS, MAX_PROMP
 export { appendVideoHistory, backfillVideoPosters, clearVideoHistory, listVideoHistory, readVideoFile, removeVideoHistory, VIDEO_HISTORY_MAX } from './video-store.ts'
 export { VideoTaskQueue } from './video-task-queue.ts'
 export { generateMusic, MusicGenError, cancelRemoteMusic } from './music-engine.ts'
-export { routeMusic, executionMusicDecision, alternateMusicRequest, validateMusicIntent, musicTaskBody, lyricUnits, MUSIC_PRICE_CNY, MUSIC2_LYRIC_UNITS_MAX } from './music-model-catalog.ts'
+export { routeMusic, executionMusicDecision, alternateMusicRequest, validateMusicIntent, musicTaskBody, lyricUnits, MUSIC_PRICE_CNY, MUSIC2_LYRIC_UNITS_MAX, YUE2_ABC_MAX_CHARS, COVER_REFERENCE_MAX_BYTES } from './music-model-catalog.ts'
 export { appendMusicHistory, clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory, readPendingMusicTasks, writePendingMusicTask, removePendingMusicTask, MUSIC_HISTORY_MAX } from './music-store.ts'
 export { MusicTaskQueue } from './music-task-queue.ts'
 export { promptCharLimit } from './model-catalog.ts'

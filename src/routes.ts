@@ -1060,7 +1060,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
   const parseMusicRequest = (body: Record<string, unknown>): MusicGenerateRequest | undefined => {
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
     if (prompt === '') return undefined
-    const play = body.play === 'instrumental' ? 'instrumental' : 'song'
+    const play = body.play === 'instrumental' || body.play === 'cover' || body.play === 'score' ? body.play : 'song'
     const tier = body.tier === 'master' ? 'master' : 'standard'
     const numberField = (value: unknown): number | undefined => {
       if (typeof value === 'number' && Number.isFinite(value)) return value
@@ -1079,6 +1079,11 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       ...typeof body.keyScale === 'string' && body.keyScale.trim() !== '' ? { keyScale: body.keyScale.trim() } : {},
       ...typeof body.vocalLanguage === 'string' && body.vocalLanguage.trim() !== '' ? { vocalLanguage: body.vocalLanguage.trim() } : {},
       ...numberField(body.seed) === undefined ? {} : { seed: Math.trunc(numberField(body.seed) ?? 0) },
+      ...typeof body.referenceAudio === 'string' && body.referenceAudio.trim() !== '' ? { referenceAudio: body.referenceAudio.trim() } : {},
+      ...typeof body.referenceAudioName === 'string' && body.referenceAudioName.trim() !== '' ? { referenceAudioName: body.referenceAudioName.trim().slice(0, 160) } : {},
+      ...body.coverMode === 'scored' ? { coverMode: 'scored' as const } : body.coverMode === 'fast' ? { coverMode: 'fast' as const } : {},
+      ...numberField(body.coverStrength) === undefined ? {} : { coverStrength: numberField(body.coverStrength) },
+      ...typeof body.abc === 'string' && body.abc.trim() !== '' ? { abc: body.abc } : {},
     }
   }
 
@@ -2988,7 +2993,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       kind: 'exact', path: MUSIC_API.submit,
       handler: async (req, res) => {
         if (!guard(req, res, 'POST')) return
-        const body = await readJsonBody(req)
+        const body = await readJsonBody(req, 32 * 1024 * 1024)
         const parsed = body === undefined ? undefined : parseMusicRequest(body)
         if (parsed === undefined) { writeJson(res, 200, { ok: false, code: 'bad-request', message: '请先描述想写的歌' }); return }
         const invalid = validateMusicIntent(parsed)

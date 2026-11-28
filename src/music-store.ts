@@ -106,6 +106,10 @@ export async function appendMusicHistory(
       ...(request.keyScale ?? '').trim() === '' ? {} : { keyScale: request.keyScale?.trim() },
       ...(request.vocalLanguage ?? '').trim() === '' ? {} : { vocalLanguage: request.vocalLanguage?.trim() },
       ...request.seed === undefined ? {} : { seed: request.seed },
+      ...(request.referenceAudioName ?? '').trim() === '' ? {} : { referenceAudioName: request.referenceAudioName?.trim() },
+      ...request.coverMode === undefined ? {} : { coverMode: request.coverMode },
+      ...request.coverStrength === undefined ? {} : { coverStrength: request.coverStrength },
+      ...(request.abc ?? '').trim() === '' ? {} : { abc: request.abc },
       ...(request.channel ?? '').trim() === '' ? {} : { channel: request.channel },
       ...(request.upstream ?? '').trim() === '' ? {} : { model: request.upstream },
       ...request.priceCny === undefined ? {} : { priceCny: request.priceCny },
@@ -184,6 +188,10 @@ export interface PendingMusicTask {
     keyScale?: string
     vocalLanguage?: string
     seed?: number
+    referenceAudioName?: string
+    coverMode?: 'fast' | 'scored'
+    coverStrength?: number
+    abc?: string
     priceCny?: number
   }
 }

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
 import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier } from '../protocol.ts'
-import { alternateMusicRequest, formatPriceCny, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic } from '../music-model-catalog.ts'
+import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, formatPriceCny, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 
 const POLL_INTERVAL_MS = 5_000
@@ -44,10 +44,57 @@ function statusLabel(status: MusicTaskSummary['status']): string {
   return tt('music.status.failed')
 }
 
-function routeReason(model: string, precise: boolean): string {
+function routeReason(model: string, precise: boolean, play: MusicPlay, coverMode: 'fast' | 'scored'): string {
+  if (play === 'cover') return coverMode === 'scored' ? tt('music.route.coverScored') : tt('music.route.coverFast')
+  if (play === 'score') return tt('music.route.score')
   if (model === 'minimax-music3') return tt('music.route.master')
   if (model === 'ace-step') return precise ? tt('music.route.precise') : tt('music.route.cover')
   return tt('music.route.standard')
+}
+
+function playTitle(play: MusicPlay): string {
+  if (play === 'instrumental') return tt('music.title.instrumental')
+  if (play === 'cover') return tt('music.title.cover')
+  if (play === 'score') return tt('music.title.score')
+  return tt('music.title')
+}
+
+function playSubtitle(play: MusicPlay): string {
+  if (play === 'instrumental') return tt('music.subtitle.instrumental')
+  if (play === 'cover') return tt('music.subtitle.cover')
+  if (play === 'score') return tt('music.subtitle.score')
+  return tt('music.subtitle')
+}
+
+function promptPlaceholder(play: MusicPlay): string {
+  if (play === 'instrumental') return tt('music.prompt.instrumentalPlaceholder')
+  if (play === 'cover') return tt('music.prompt.coverPlaceholder')
+  if (play === 'score') return tt('music.prompt.scorePlaceholder')
+  return tt('music.prompt.placeholder')
+}
+
+function submitLabel(play: MusicPlay, price: string): string {
+  if (play === 'instrumental') return tt('music.submit.instrumental', { price })
+  if (play === 'cover') return tt('music.submit.cover', { price })
+  if (play === 'score') return tt('music.submit.score', { price })
+  return tt('music.submit', { price })
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => { resolve(String(reader.result ?? '')) }
+    reader.onerror = () => { reject(reader.error ?? new Error('read failed')) }
+    reader.readAsDataURL(blob)
+  })
+}
+
+function validateAbcText(value: string): string | undefined {
+  const abc = value.trim()
+  if (abc === '') return tt('music.scoreEditor.errorEmpty')
+  if (abc.length > YUE2_ABC_MAX_CHARS) return tt('music.scoreEditor.errorTooLong', { max: YUE2_ABC_MAX_CHARS })
+  if (!/^X\s*:/m.test(abc) || !/^K\s*:/m.test(abc)) return tt('music.scoreEditor.errorHeaders')
+  return undefined
 }
 
 export function MusicPanel({ api, active = true }: MusicPanelProps) {
@@ -62,6 +109,13 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const [keyScale, setKeyScale] = useState('')
   const [vocalLanguage, setVocalLanguage] = useState('')
   const [seed, setSeed] = useState('')
+  const [coverMode, setCoverMode] = useState<'fast' | 'scored'>('fast')
+  const [coverStrength, setCoverStrength] = useState('0.8')
+  const [referenceAudio, setReferenceAudio] = useState<string | undefined>(undefined)
+  const [referenceAudioName, setReferenceAudioName] = useState('')
+  const [referenceAudioBytes, setReferenceAudioBytes] = useState<number | undefined>(undefined)
+  const [abc, setAbc] = useState('')
+  const [originalAbc, setOriginalAbc] = useState('')
   const [tasks, setTasks] = useState<MusicTaskSummary[]>([])
   const [history, setHistory] = useState<MusicHistoryEntry[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -74,21 +128,27 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const seenTerminal = useRef(new Set<string>())
   const loadingTasks = useRef(false)
 
+  const precisionAllowed = play === 'song' || play === 'instrumental' || (play === 'cover' && coverMode === 'fast')
   const draft = useMemo<MusicGenerateRequest>(() => {
-    const durationSeconds = numericInput(duration)
+    const durationSeconds = precisionAllowed ? numericInput(duration) : undefined
     return {
       play,
-      tier: play === 'instrumental' ? undefined : tier,
+      tier: play === 'song' ? tier : undefined,
       prompt: prompt.trim(),
       ...play === 'instrumental' ? {} : { lyrics },
       ...instrumental || play === 'instrumental' ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
-      ...tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
-      ...tier === 'master' || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
-      ...tier === 'master' || vocalLanguage.trim() === '' ? {} : { vocalLanguage: vocalLanguage.trim() },
+      ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
+      ...!precisionAllowed || tier === 'master' || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
+      ...!precisionAllowed || tier === 'master' || vocalLanguage.trim() === '' ? {} : { vocalLanguage: vocalLanguage.trim() },
       ...numericInput(seed) === undefined ? {} : { seed: Math.trunc(numericInput(seed) ?? 0) },
+      ...play === 'cover' && referenceAudio !== undefined ? { referenceAudio } : {},
+      ...play === 'cover' && referenceAudioName !== '' ? { referenceAudioName } : {},
+      ...play === 'cover' ? { coverMode } : {},
+      ...play === 'cover' && coverMode === 'fast' && numericInput(coverStrength) !== undefined ? { coverStrength: numericInput(coverStrength) } : {},
+      ...play === 'score' ? { abc } : {},
     }
-  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed])
+  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc])
   const route = useMemo(() => routeMusic(draft), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
@@ -165,6 +225,71 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     }
   }
 
+  const chooseReferenceFile = async (file: File | undefined): Promise<void> => {
+    if (file === undefined) return
+    if (!file.type.startsWith('audio/')) {
+      setError(tt('music.cover.errorAudioType'))
+      return
+    }
+    if (file.size > COVER_REFERENCE_MAX_BYTES) {
+      setError(tt('music.cover.errorTooLarge'))
+      return
+    }
+    try {
+      setReferenceAudio(await blobToDataUrl(file))
+      setReferenceAudioName(file.name)
+      setReferenceAudioBytes(file.size)
+      setError(null)
+    } catch {
+      setError(tt('music.cover.errorRead'))
+    }
+  }
+
+  const useEntryAsReference = async (entry: MusicHistoryEntry): Promise<void> => {
+    const audio = entry.audios[0]
+    if (audio === undefined) return
+    setError(null)
+    try {
+      const response = await fetch(audio.url)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      if (blob.size > COVER_REFERENCE_MAX_BYTES) {
+        setError(tt('music.cover.errorTooLarge'))
+        return
+      }
+      setReferenceAudio(await blobToDataUrl(blob))
+      setReferenceAudioName(`${entry.title}.${audio.mime.includes('wav') ? 'wav' : 'mp3'}`)
+      setReferenceAudioBytes(blob.size)
+      setPlay('cover')
+      if (prompt.trim() === '') setPrompt(tt('music.cover.defaultPrompt'))
+    } catch {
+      setError(tt('music.cover.errorRead'))
+    }
+  }
+
+  const loadScoreForEditing = (entry: MusicHistoryEntry): void => {
+    if (entry.scoreAbc === undefined) return
+    setPlay('score')
+    setAbc(entry.scoreAbc)
+    setOriginalAbc(entry.scoreAbc)
+    setPrompt(entry.prompt)
+    setLyrics(entry.lyrics ?? '')
+    setSeed(entry.seed === undefined ? '' : String(entry.seed))
+    setError(null)
+    setNotice(tt('music.scoreEditor.loaded'))
+  }
+
+  const checkScore = (): void => {
+    const problem = validateAbcText(abc)
+    if (problem !== undefined) {
+      setError(problem)
+      setNotice(null)
+    } else {
+      setError(null)
+      setNotice(tt('music.scoreEditor.valid'))
+    }
+  }
+
   const insertSegment = (tag: string): void => {
     const area = lyricsRef.current
     const insertion = `[${tag}]\n`
@@ -192,6 +317,17 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     if (prompt.trim() === '') {
       setError(tt('music.error.needPrompt'))
       return
+    }
+    if (play === 'cover' && referenceAudio === undefined) {
+      setError(tt('music.cover.errorMissing'))
+      return
+    }
+    if (play === 'score') {
+      const problem = validateAbcText(abc)
+      if (problem !== undefined) {
+        setError(problem)
+        return
+      }
     }
     if (tier === 'master' && lyrics.trim() === '') {
       // The master route cannot accept an empty lyric sheet. Rather than turning
@@ -221,6 +357,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   }
   const editTaskParams = (task: MusicTaskSummary): void => {
     const request = task.request
+    setPlay(request.play)
     setTier(request.tier ?? 'standard')
     setPrompt(request.prompt)
     setLyrics(request.lyrics ?? '')
@@ -231,6 +368,13 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     setKeyScale(request.keyScale ?? '')
     setVocalLanguage(request.vocalLanguage ?? '')
     setSeed(request.seed === undefined ? '' : String(request.seed))
+    setCoverMode(request.coverMode ?? 'fast')
+    setCoverStrength(request.coverStrength === undefined ? '0.8' : String(request.coverStrength))
+    setReferenceAudio(request.referenceAudio)
+    setReferenceAudioName(request.referenceAudioName ?? '')
+    setReferenceAudioBytes(undefined)
+    setAbc(request.abc ?? '')
+    setOriginalAbc(request.abc ?? '')
     setError(null)
   }
   const removeEntry = async (id: string): Promise<void> => {
@@ -244,8 +388,8 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const modes = [
     { id: 'song', name: tt('music.mode.song'), hint: tt('music.mode.songHint'), enabled: true },
     { id: 'instrumental', name: tt('music.mode.instrumental'), hint: tt('music.mode.instrumentalHint'), enabled: true },
-    { id: 'cover', name: tt('music.mode.cover'), hint: tt('music.mode.comingHint'), enabled: false },
-    { id: 'score', name: tt('music.mode.score'), hint: tt('music.mode.comingHint'), enabled: false },
+    { id: 'cover', name: tt('music.mode.cover'), hint: tt('music.mode.coverHint'), enabled: true },
+    { id: 'score', name: tt('music.mode.score'), hint: tt('music.mode.scoreHint'), enabled: true },
   ]
 
   return (
@@ -263,16 +407,69 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       <section className={css.composer} aria-label={tt('music.composer')}>
         <div className={css.composerScroll}>
           <div className={css.titleBlock}>
-            <h2 className={css.title}>{play === 'instrumental' ? tt('music.title.instrumental') : tt('music.title')}</h2>
-            <p className={css.subtitle}>{play === 'instrumental' ? tt('music.subtitle.instrumental') : tt('music.subtitle')}</p>
+            <h2 className={css.title}>{playTitle(play)}</h2>
+            <p className={css.subtitle}>{playSubtitle(play)}</p>
           </div>
 
           <div className={css.field}>
             <div className={css.labelRow}><label className={css.label} htmlFor="music-prompt">{tt('music.prompt.label')}</label></div>
-            <textarea id="music-prompt" className={`${css.textarea} ${css.promptBox}`} value={prompt} onChange={event => { setPrompt(event.target.value) }} placeholder={play === 'instrumental' ? tt('music.prompt.instrumentalPlaceholder') : tt('music.prompt.placeholder')} />
+            <textarea id="music-prompt" className={`${css.textarea} ${css.promptBox}`} value={prompt} onChange={event => { setPrompt(event.target.value) }} placeholder={promptPlaceholder(play)} />
           </div>
 
-          {play === 'song' ? (
+          {play === 'cover' ? (
+            <>
+              <div className={css.field}>
+                <div className={css.labelRow}><label className={css.label} htmlFor="music-reference">{tt('music.cover.referenceLabel')}</label></div>
+                <input id="music-reference" className={css.input} type="file" accept="audio/*" onChange={event => { void chooseReferenceFile(event.target.files?.[0]); event.currentTarget.value = '' }} />
+                <div className={css.referenceSummary} data-ready={referenceAudio !== undefined ? 'true' : undefined}>
+                  {referenceAudio !== undefined ? tt('music.cover.referenceReady', { name: referenceAudioName || tt('music.cover.referenceUntitled'), size: referenceAudioBytes === undefined ? '' : ` ${(referenceAudioBytes / 1024 / 1024).toFixed(1)}MB` }) : tt('music.cover.referenceHint')}
+                </div>
+                <div className={css.hint}>{tt('music.cover.historyHint')}</div>
+              </div>
+              <div className={css.field}>
+                <div className={css.label}>{tt('music.cover.modeLabel')}</div>
+                <div className={css.tierGrid} role="radiogroup" aria-label={tt('music.cover.modeLabel')}>
+                  <button type="button" className={css.tierCard} data-active={coverMode === 'fast' ? 'true' : undefined} onClick={() => { setCoverMode('fast') }}>
+                    <span className={css.tierName}><span>{tt('music.cover.fast')}</span><span className={css.tierPrice}>¥0.8</span></span>
+                    <span className={css.tierHint}>{tt('music.cover.fastHint')}</span>
+                  </button>
+                  <button type="button" className={css.tierCard} data-active={coverMode === 'scored' ? 'true' : undefined} onClick={() => { setCoverMode('scored') }}>
+                    <span className={css.tierName}><span>{tt('music.cover.scored')}</span><span className={css.tierPrice}>¥0.12</span></span>
+                    <span className={css.tierHint}>{tt('music.cover.scoredHint')}</span>
+                  </button>
+                </div>
+              </div>
+              {coverMode === 'fast' ? (
+                <div className={css.field}>
+                  <div className={css.labelRow}>
+                    <label className={css.label} htmlFor="music-cover-strength">{tt('music.cover.strength')}</label>
+                    <span className={css.units}>{coverStrength || '0.8'}</span>
+                  </div>
+                  <input id="music-cover-strength" type="range" min="0" max="1" step="0.05" value={coverStrength} onChange={event => { setCoverStrength(event.target.value) }} />
+                  <div className={css.hint}>{tt('music.cover.strengthHint')}</div>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {play === 'score' ? (
+            <div className={css.field}>
+              <div className={css.labelRow}>
+                <label className={css.label} htmlFor="music-abc">{tt('music.scoreEditor.label')}</label>
+                <span className={css.detailActions}>
+                  <button type="button" className={css.linkButton} onClick={checkScore}>{tt('music.scoreEditor.validate')}</button>
+                  <button type="button" className={css.linkButton} disabled={originalAbc === '' || abc === originalAbc} onClick={() => { setAbc(originalAbc); setNotice(tt('music.scoreEditor.restored')) }}>{tt('music.scoreEditor.restore')}</button>
+                </span>
+              </div>
+              <textarea id="music-abc" className={`${css.textarea} ${css.scoreBox}`} value={abc} onChange={event => { setAbc(event.target.value) }} placeholder={tt('music.scoreEditor.placeholder')} spellCheck={false} />
+              <div className={css.lyricsMeta}>
+                <span className={css.hint}>{tt('music.scoreEditor.hint')}</span>
+                <span className={css.units} data-over={abc.length > YUE2_ABC_MAX_CHARS ? 'true' : undefined}>{tt('music.scoreEditor.units', { count: abc.length, max: YUE2_ABC_MAX_CHARS })}</span>
+              </div>
+            </div>
+          ) : null}
+
+          {play !== 'instrumental' ? (
           <div className={css.field}>
             <div className={css.labelRow}>
               <label className={css.label} htmlFor="music-lyrics">{tt('music.lyrics.label')}</label>
@@ -287,6 +484,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               {lyrics.trim() === '' ? null : <span className={css.units} data-over={route.model === 'music2' && units > MUSIC2_LYRIC_UNITS_MAX ? 'true' : undefined}>{tt('music.lyrics.units', { count: units, max: MUSIC2_LYRIC_UNITS_MAX })}</span>}
             </div>
             {route.model === 'music2' && units > MUSIC2_LYRIC_UNITS_MAX ? <div className={css.warning}>{tt('music.lyrics.tooLong', { max: MUSIC2_LYRIC_UNITS_MAX })}</div> : null}
+            {play === 'cover' && lyrics.trim() === '' ? <div className={css.hint}>{tt('music.cover.emptyLyricsHint')}</div> : null}
           </div>
           ) : null}
 
@@ -316,39 +514,43 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
           <details className={css.advanced}>
             <summary>{tt('music.advanced')}</summary>
             <div className={css.advancedGrid}>
-              <div className={css.field}>
-                <label className={css.label}>{tt('music.duration')}</label>
-                <input className={css.input} inputMode="decimal" value={duration} onChange={event => { setDuration(event.target.value) }} placeholder="30" />
-              </div>
-              <div className={css.field}>
-                <label className={css.label}>{tt('music.bpm')}</label>
-                <input className={css.input} inputMode="numeric" value={bpm} disabled={tier === 'master'} onChange={event => { setBpm(event.target.value) }} placeholder="120" />
-              </div>
-              <div className={css.field}>
-                <label className={css.label}>{tt('music.key')}</label>
-                <input className={css.input} value={keyScale} disabled={tier === 'master'} onChange={event => { setKeyScale(event.target.value) }} placeholder="C major" />
-              </div>
-              <div className={css.field}>
-                <label className={css.label}>{tt('music.language')}</label>
-                <input className={css.input} value={vocalLanguage} disabled={tier === 'master'} onChange={event => { setVocalLanguage(event.target.value) }} placeholder={tt('music.languagePlaceholder')} />
-              </div>
+              {precisionAllowed ? (
+                <>
+                  <div className={css.field}>
+                    <label className={css.label}>{tt('music.duration')}</label>
+                    <input className={css.input} inputMode="decimal" value={duration} onChange={event => { setDuration(event.target.value) }} placeholder="30" />
+                  </div>
+                  <div className={css.field}>
+                    <label className={css.label}>{tt('music.bpm')}</label>
+                    <input className={css.input} inputMode="numeric" value={bpm} disabled={tier === 'master'} onChange={event => { setBpm(event.target.value) }} placeholder="120" />
+                  </div>
+                  <div className={css.field}>
+                    <label className={css.label}>{tt('music.key')}</label>
+                    <input className={css.input} value={keyScale} disabled={tier === 'master'} onChange={event => { setKeyScale(event.target.value) }} placeholder="C major" />
+                  </div>
+                  <div className={css.field}>
+                    <label className={css.label}>{tt('music.language')}</label>
+                    <input className={css.input} value={vocalLanguage} disabled={tier === 'master'} onChange={event => { setVocalLanguage(event.target.value) }} placeholder={tt('music.languagePlaceholder')} />
+                  </div>
+                </>
+              ) : null}
               <div className={css.field}>
                 <label className={css.label}>{tt('music.seed')}</label>
                 <input className={css.input} inputMode="numeric" value={seed} onChange={event => { setSeed(event.target.value) }} placeholder={tt('music.seedPlaceholder')} />
               </div>
             </div>
-            {duration.trim() !== '' && tier !== 'master' ? (
+            {precisionAllowed && duration.trim() !== '' && tier !== 'master' ? (
               <label className={`${css.checkRow} ${css.spacedTop}`}>
                 <input type="checkbox" checked={exactDuration} onChange={event => { setExactDuration(event.target.checked) }} />
                 <span>{tt('music.durationExact')}</span>
               </label>
             ) : null}
-            <div className={`${css.hint} ${css.hintSpaced}`}>{tier === 'master' ? tt('music.masterAdvancedHint') : tt('music.advancedHint')}</div>
+            <div className={`${css.hint} ${css.hintSpaced}`}>{precisionAllowed ? (tier === 'master' ? tt('music.masterAdvancedHint') : tt('music.advancedHint')) : tt('music.advancedHiddenHint')}</div>
           </details>
 
           <div className={css.priceBox} role="status">
             <span className={css.priceLine}>{tt('music.price.estimated', { price: formatPriceCny(route.priceCny) })}</span>
-            <span className={css.priceReason}>{routeReason(route.model, route.precise)}</span>
+            <span className={css.priceReason}>{routeReason(route.model, route.precise, play, coverMode)}</span>
           </div>
 
           {notice !== null ? <div className={css.notice} role="status">{notice}</div> : null}
@@ -356,7 +558,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
         </div>
         <footer className={css.composerFooter}>
           <button type="button" className={css.submit} disabled={busy || prompt.trim() === ''} onClick={() => { void submit() }}>
-            {busy ? tt('music.submitting') : tt(play === 'instrumental' ? 'music.submit.instrumental' : 'music.submit', { price: formatPriceCny(route.priceCny) })}
+            {busy ? tt('music.submitting') : submitLabel(play, formatPriceCny(route.priceCny))}
           </button>
         </footer>
       </section>
@@ -423,6 +625,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               <details className={css.detailCard}>
                 <summary>{tt('music.details')}</summary>
                 <pre>{JSON.stringify({
+                  play: selected.play,
                   prompt: selected.prompt,
                   lyrics: selected.lyrics,
                   instrumental: selected.instrumental,
@@ -431,6 +634,9 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                   keyScale: selected.keyScale,
                   vocalLanguage: selected.vocalLanguage,
                   seed: selected.seed,
+                  referenceAudioName: selected.referenceAudioName,
+                  coverMode: selected.coverMode,
+                  coverStrength: selected.coverStrength,
                   tier: selected.tier,
                   route: selected.model,
                   priceCny: selected.priceCny,
@@ -441,6 +647,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <details className={css.detailCard}>
                   <summary>{tt('music.score')}</summary>
                   <div className={css.detailActions}>
+                    <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button>
                     <a className={css.smallButton} href={`data:text/plain;charset=utf-8,${encodeURIComponent(selected.scoreAbc)}`} download={`${selected.title || 'music-score'}.abc`}>{tt('music.scoreDownload')}</a>
                   </div>
                   <pre>{selected.scoreAbc}</pre>
@@ -483,6 +690,8 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 {entry.audios[0] !== undefined ? <audio controls preload="none" src={entry.audios[0].url} /> : null}
                 <div className={css.historyActions}>
                   {entry.audios[0] !== undefined ? <a className={css.smallButton} href={entry.audios[0].url} download>{tt('music.download')}</a> : null}
+                  {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(entry) }}>{tt('music.cover.useEntry')}</button> : null}
+                  {entry.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(entry) }}>{tt('music.scoreEdit')}</button> : null}
                   <button type="button" className={css.smallButton} onClick={() => { void removeEntry(entry.id) }}>{tt('music.delete')}</button>
                 </div>
               </article>

@@ -116,7 +116,24 @@
 }
 
 .lyricsBox { min-height: 154px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; }
+.scoreBox { min-height: 210px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5; white-space: pre; }
 .promptBox { min-height: 82px; }
+.referenceSummary {
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  padding: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-all;
+}
+.referenceSummary[data-ready='true'] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 7%, transparent);
+}
+input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary); }
 
 
 .segmentRow { display: flex; gap: 6px; flex-wrap: wrap; }

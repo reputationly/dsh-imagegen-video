@@ -1002,6 +1002,16 @@ export interface MusicGenerateRequest {
   upstream?: string
   /** RMB estimate for the final route, recorded for honest history. */
   priceCny?: number
+  /** Input-only reference audio for cover: a data URL or HTTP(S) URL. Never persisted as bytes in JSON state. */
+  referenceAudio?: string
+  /** Original client-side filename, kept only as provenance. */
+  referenceAudioName?: string
+  /** User intent for cover: fast restyle or score-preserving transcription. */
+  coverMode?: 'fast' | 'scored'
+  /** ACE-Step cover strength, 0..1. */
+  coverStrength?: number
+  /** ABC score input for the score-editing play. */
+  abc?: string
   /** Reattach to an already submitted remote task after a host restart. */
   resume?: { taskId: string; submittedAt: number }
 }
@@ -1047,6 +1057,10 @@ export interface MusicHistoryEntry {
   keyScale?: string
   vocalLanguage?: string
   seed?: number
+  referenceAudioName?: string
+  coverMode?: 'fast' | 'scored'
+  coverStrength?: number
+  abc?: string
   channel?: string
   model?: string
   priceCny?: number
