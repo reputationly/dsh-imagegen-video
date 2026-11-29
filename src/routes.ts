@@ -22,6 +22,8 @@ import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
 import { appendHistory, clearHistory, listHistory, readHistoryImage, removeHistory } from './history-store.ts'
 import { clearVideoHistory, drainVideoPosters, listVideoHistory, readVideoFile, removeVideoHistory } from './video-store.ts'
+import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory } from './music-store.ts'
+import { routeMusic, validateMusicIntent } from './music-model-catalog.ts'
 import { appendGallery, appendGalleryVideo, clearGallery, listGallery, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryVideo, removeGallery, restoreGallery, updateGalleryTags } from './gallery-store.ts'
 import { listModels, readModel, saveModel } from './model-store.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
@@ -35,7 +37,7 @@ import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
 import { allSignals, clearSignals, listSignals, promptBucketOf, recordSignal } from './signal-store.ts'
 import { buildReport, DEFAULT_WINDOW_DAYS } from './signal-report.ts'
 import { extractProductLink } from './link-extract.ts'
-import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, LISTING_COPY_API, PROMPT_ENHANCE_API, SETTINGS_API, SIGNALS_API, STAGE_ASSETS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, USAGE_API, VIDEO_API, isTemplateSourceId, type CanvasAssetRef, type CanvasDocument, type VideoDirectorPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type ListingCopyRequest, type PptRunRequest, type PptRuntimeStatus, type GeneratedImage, type GenerateRequest, type HistoryEntry, type HistoryEntryInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type CanvasVideoTaskMeta, type VideoGenerateRequest, type VideoHistoryEntry } from './protocol.ts'
+import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, MUSIC_API, AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, LISTING_COPY_API, PROMPT_ENHANCE_API, SETTINGS_API, SIGNALS_API, STAGE_ASSETS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, USAGE_API, VIDEO_API, isTemplateSourceId, type CanvasAssetRef, type CanvasDocument, type VideoDirectorPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type ListingCopyRequest, type PptRunRequest, type PptRuntimeStatus, type GeneratedImage, type GenerateRequest, type HistoryEntry, type HistoryEntryInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type CanvasVideoTaskMeta, type VideoGenerateRequest, type VideoHistoryEntry, type MusicGenerateRequest, type MusicHistoryEntry } from './protocol.ts'
 import { buildCanvasBundle, CANVAS_BUNDLE_API, MAX_CANVAS_BUNDLE_BYTES, parseCanvasBundle } from './canvas-bundle.ts'
 import { probeCodeRender } from './code-render-runtime.ts'
 import { makeOutfitRoutes } from './outfit-reference-routes.ts'
@@ -243,6 +245,13 @@ export interface ImageGenRoutesDeps {
     list: () => Promise<VideoHistoryEntry[]>
     remove: (id: string) => Promise<VideoHistoryEntry[]>
     clear: () => Promise<VideoHistoryEntry[]>
+    readFile: (file: string) => Promise<{ path: string; size: number; mime: string } | undefined>
+  }
+  /** Overrideable music history backend, primarily for host integration tests. */
+  music?: {
+    list: () => Promise<MusicHistoryEntry[]>
+    remove: (id: string) => Promise<MusicHistoryEntry[] | undefined>
+    clear: () => Promise<MusicHistoryEntry[]>
     readFile: (file: string) => Promise<{ path: string; size: number; mime: string } | undefined>
   }
   /**
@@ -996,6 +1005,12 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     clear: clearVideoHistory,
     readFile: readVideoFile,
   }
+  const music: NonNullable<ImageGenRoutesDeps['music']> = deps.music ?? {
+    list: listMusicHistory,
+    remove: removeMusicHistory,
+    clear: clearMusicHistory,
+    readFile: readMusicFile,
+  }
   /** The host conversation model; a host without one answers every ask with copy. */
   const hostChat: HostChatClient = deps.chat ?? {
     available: () => false,
@@ -1042,6 +1057,37 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     entries: entries.filter(entry => entry.deletedAt === undefined),
     trash: entries.filter(entry => entry.deletedAt !== undefined),
   })
+  /** Validate one browser music submit. The model is deliberately absent here: routing is host-owned. */
+  const parseMusicRequest = (body: Record<string, unknown>): MusicGenerateRequest | undefined => {
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+    if (prompt === '') return undefined
+    const play = body.play === 'instrumental' || body.play === 'cover' || body.play === 'score' ? body.play : 'song'
+    const tier = body.tier === 'master' ? 'master' : 'standard'
+    const numberField = (value: unknown): number | undefined => {
+      if (typeof value === 'number' && Number.isFinite(value)) return value
+      if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value)
+      return undefined
+    }
+    return {
+      play,
+      tier,
+      prompt,
+      ...typeof body.lyrics === 'string' && body.lyrics.trim() !== '' ? { lyrics: body.lyrics } : {},
+      ...body.instrumental === true ? { instrumental: true } : {},
+      ...numberField(body.durationSeconds) === undefined ? {} : { durationSeconds: numberField(body.durationSeconds) },
+      ...body.durationMode === 'exact' ? { durationMode: 'exact' as const } : body.durationMode === 'flexible' ? { durationMode: 'flexible' as const } : {},
+      ...numberField(body.bpm) === undefined ? {} : { bpm: numberField(body.bpm) },
+      ...typeof body.keyScale === 'string' && body.keyScale.trim() !== '' ? { keyScale: body.keyScale.trim() } : {},
+      ...typeof body.vocalLanguage === 'string' && body.vocalLanguage.trim() !== '' ? { vocalLanguage: body.vocalLanguage.trim() } : {},
+      ...numberField(body.seed) === undefined ? {} : { seed: Math.trunc(numberField(body.seed) ?? 0) },
+      ...typeof body.referenceAudio === 'string' && body.referenceAudio.trim() !== '' ? { referenceAudio: body.referenceAudio.trim() } : {},
+      ...typeof body.referenceAudioName === 'string' && body.referenceAudioName.trim() !== '' ? { referenceAudioName: body.referenceAudioName.trim().slice(0, 160) } : {},
+      ...body.coverMode === 'scored' ? { coverMode: 'scored' as const } : body.coverMode === 'fast' ? { coverMode: 'fast' as const } : {},
+      ...numberField(body.coverStrength) === undefined ? {} : { coverStrength: numberField(body.coverStrength) },
+      ...typeof body.abc === 'string' && body.abc.trim() !== '' ? { abc: body.abc } : {},
+    }
+  }
+
   // Shared by the two clip-serving prefix routes (video store + gallery).
   const serveClip = async (
     req: IncomingMessage,
@@ -1247,7 +1293,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           productName: typeof body.productName === 'string' ? body.productName : '',
           category: typeof body.category === 'string' ? body.category : '',
           platform: typeof body.platform === 'string' ? body.platform : '',
-          language: typeof body.language === 'string' ? body.language : '',
+          language: typeof body?.language === 'string' ? body.language : '',
           promptInfo: typeof body.promptInfo === 'string' ? body.promptInfo : '',
         }
         if (request === undefined || request.productName.trim() === '') {
@@ -2942,6 +2988,118 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         }).catch(() => { /* same rule as the image retry: never fail the retry */ })
         writeJson(res, 200, { ok: true, task })
       },
+    },
+    // ------------------------------------------------------------- music tasks
+    {
+      kind: 'exact', path: MUSIC_API.submit,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req, 32 * 1024 * 1024)
+        const parsed = body === undefined ? undefined : parseMusicRequest(body)
+        if (parsed === undefined) { writeJson(res, 200, { ok: false, code: 'bad-request', message: '请先描述想写的歌' }); return }
+        const invalid = validateMusicIntent(parsed)
+        if (invalid !== undefined) { writeJson(res, 200, { ok: false, code: 'invalid-request', message: invalid }); return }
+        if (channelViewOf().channels.length === 0) { writeJson(res, 200, { ok: false, code: 'no-channels', message: '当前账号没有可用的音乐渠道：请确认已登录，且账号有音乐模型权限' }); return }
+        const runtime = deps.runtime
+        if (runtime === undefined) { writeJson(res, 200, { ok: false, code: 'music-unavailable', message: '当前宿主未挂载生成运行时' }); return }
+        const decision = routeMusic(parsed)
+        writeJson(res, 200, { ok: true, task: runtime.musicQueue.submit({ ...parsed, priceCny: decision.priceCny }) })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.list,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const runtime = deps.runtime
+        if (runtime === undefined) { writeJson(res, 200, { ok: true, tasks: [] }); return }
+        await runtime.musicQueue.restorePending()
+        writeJson(res, 200, { ok: true, tasks: runtime.musicQueue.summaries() })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.get,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const task = typeof body?.id === 'string' ? deps.runtime?.musicQueue.get(body.id) : undefined
+        if (task === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'task not found' }); return }
+        writeJson(res, 200, { ok: true, task })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.cancel,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const result = typeof body?.id === 'string' ? deps.runtime?.musicQueue.cancel(body.id) : undefined
+        if (result === undefined || result === 'not-found') { writeJson(res, 200, { ok: false, code: 'not-found', message: 'task not found' }); return }
+        writeJson(res, 200, { ok: true, result })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.retry,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const task = typeof body?.id === 'string' ? deps.runtime?.musicQueue.retry(body.id, body?.alternate === true) : undefined
+        if (task === undefined) { writeJson(res, 200, { ok: false, code: body?.alternate === true ? 'no-alternate' : 'not-found', message: body?.alternate === true ? '这个任务没有可保证意图不变的备用方案' : 'task not found' }); return }
+        writeJson(res, 200, { ok: true, task })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.writeLyrics,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const topic = typeof body?.topic === 'string' ? body.topic.trim() : ''
+        if (topic === '') { writeJson(res, 200, { ok: false, code: 'bad-request', message: '请先输入歌词主题' }); return }
+        const runtime = deps.runtime
+        if (runtime === undefined) { writeJson(res, 200, { ok: false, code: 'music-unavailable', message: '当前宿主未挂载生成运行时' }); return }
+        try {
+          const lyrics = await runtime.writeMusicLyrics({
+            topic,
+            ...typeof body?.language === 'string' ? { language: body.language } : {},
+            ...typeof body?.style === 'string' ? { style: body.style } : {},
+          })
+          writeJson(res, 200, { ok: true, lyrics })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'lyrics-failed', message: messageOf(error) })
+        }
+      },
+    },
+    // ------------------------------------------------------- music history
+    {
+      kind: 'exact', path: MUSIC_API.historyList,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        try { writeJson(res, 200, { ok: true, entries: await music.list() }) }
+        catch (error) { writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) }) }
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.historyRemove,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        if (typeof body?.id !== 'string' || body.id === '') { writeJson(res, 200, { ok: false, code: 'bad-request', message: 'id is required' }); return }
+        try {
+          const entries = await music.remove(body.id)
+          if (entries === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'entry not found' }); return }
+          writeJson(res, 200, { ok: true, entries })
+        } catch (error) { writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) }) }
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.historyClear,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        try { writeJson(res, 200, { ok: true, entries: await music.clear() }) }
+        catch (error) { writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) }) }
+      },
+    },
+    {
+      kind: 'prefix', path: MUSIC_API.file,
+      handler: (req, res) => serveClip(req, res, MUSIC_API.file, music.readFile),
     },
     // ------------------------------------------------ video history (metadata)
     {

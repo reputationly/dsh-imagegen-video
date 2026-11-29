@@ -4,7 +4,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
 export const COMPONENT_SERVICE = 'imagegenComponents'
 export const ROUTE_SERVICE = 'imagegenRoutes'
-export const FEATURES = ['image', 'video', 'canvas', 'gallery', 'templates', 'skills', 'ppt', 'ecommerce', 'outfit', 'prompt', 'storage', 'diagnostics'] as const
+export const FEATURES = ['image', 'video', 'music', 'canvas', 'gallery', 'templates', 'skills', 'ppt', 'ecommerce', 'outfit', 'prompt', 'storage', 'diagnostics'] as const
 export type Feature = typeof FEATURES[number]
 export interface ComponentRuntime {
   mount(feature: Feature, ctx: Context): void
@@ -18,6 +18,7 @@ export function routeComponent(path: string): Feature | 'core' {
   if (relative.startsWith('ppt/')) return 'ppt'
   if (relative.startsWith('canvas')) return 'canvas'
   if (relative.startsWith('video/') || relative.startsWith('code/')) return 'video'
+  if (relative.startsWith('music/')) return 'music'
   if (relative.startsWith('gallery/') || relative.startsWith('models/')) return 'gallery'
   if (relative.startsWith('templates/') || relative.startsWith('template-favorites/')) return 'templates'
   if (relative.startsWith('outfit/')) return 'outfit'

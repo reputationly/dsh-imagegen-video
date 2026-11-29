@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LISTING_COPY_API, ECOMMERCE_LINK_API, PROMPT_ENHANCE_API, SIGNALS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, VIDEO_API, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasProposal, type CanvasSummary, type CodeRenderResponse, type CodeTarget, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type ListingCopyRequest, type ListingCopyResult, type EcommerceLinkResult, type GenerationTask, type GenerationTaskSummary, type HistoryEntry, type HistoryEntryInput, type PptRunRequest, type PptRuntimeStatus, type SignalReportSummary, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoDirectorPlan, type VideoGenerateRequest, type VideoGenerateResult, type VideoHistoryEntry, type VideoTask, type VideoTaskSummary, type StageFrameUpload, type StageEncodeResult } from '../protocol.ts'
+import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LISTING_COPY_API, ECOMMERCE_LINK_API, PROMPT_ENHANCE_API, SIGNALS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, VIDEO_API, MUSIC_API, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasProposal, type CanvasSummary, type CodeRenderResponse, type CodeTarget, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type ListingCopyRequest, type ListingCopyResult, type EcommerceLinkResult, type GenerationTask, type GenerationTaskSummary, type HistoryEntry, type HistoryEntryInput, type PptRunRequest, type PptRuntimeStatus, type SignalReportSummary, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoDirectorPlan, type VideoGenerateRequest, type VideoGenerateResult, type VideoHistoryEntry, type VideoTask, type VideoTaskSummary, type MusicGenerateRequest, type MusicHistoryEntry, type MusicTask, type MusicTaskSummary, type StageFrameUpload, type StageEncodeResult } from '../protocol.ts'
 // The bundle contract lives in its own module rather than in `protocol.ts`,
 // because the host is the one that builds and parses bundles and only the
 // client's two thin wrappers need the constants. Importing it directly keeps
@@ -212,6 +212,46 @@ export class ImageGenApi {
   async videoHistoryClear(): Promise<VideoHistoryEntry[]> {
     const response = await fetch(VIDEO_API.historyClear, { method: 'POST' })
     return (await readEnvelope<{ ok: true; entries: VideoHistoryEntry[] }>(response)).entries
+  }
+
+  async musicTaskSubmit(request: MusicGenerateRequest): Promise<MusicTask> {
+    const response = await fetch(MUSIC_API.submit, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+    return (await readEnvelope<{ ok: true; task: MusicTask }>(response)).task
+  }
+
+  async musicTaskList(): Promise<MusicTaskSummary[]> {
+    const response = await fetch(MUSIC_API.list, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; tasks: MusicTaskSummary[] }>(response)).tasks
+  }
+
+  async musicTaskCancel(id: string): Promise<void> {
+    const response = await fetch(MUSIC_API.cancel, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    await readEnvelope<{ ok: true }>(response)
+  }
+
+  async musicTaskRetry(id: string, alternate = false): Promise<MusicTask> {
+    const response = await fetch(MUSIC_API.retry, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, ...alternate ? { alternate: true } : {} }) })
+    return (await readEnvelope<{ ok: true; task: MusicTask }>(response)).task
+  }
+
+  async musicWriteLyrics(input: { topic: string; language?: string; style?: string }): Promise<string> {
+    const response = await fetch(MUSIC_API.writeLyrics, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    return (await readEnvelope<{ ok: true; lyrics: string }>(response)).lyrics
+  }
+
+  async musicHistoryList(): Promise<MusicHistoryEntry[]> {
+    const response = await fetch(MUSIC_API.historyList, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; entries: MusicHistoryEntry[] }>(response)).entries
+  }
+
+  async musicHistoryRemove(id: string): Promise<MusicHistoryEntry[]> {
+    const response = await fetch(MUSIC_API.historyRemove, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    return (await readEnvelope<{ ok: true; entries: MusicHistoryEntry[] }>(response)).entries
+  }
+
+  async musicHistoryClear(): Promise<MusicHistoryEntry[]> {
+    const response = await fetch(MUSIC_API.historyClear, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; entries: MusicHistoryEntry[] }>(response)).entries
   }
 
   /**

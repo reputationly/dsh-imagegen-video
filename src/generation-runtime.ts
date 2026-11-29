@@ -12,17 +12,21 @@
 import { randomUUID } from 'node:crypto'
 import { generateImage, ImageGenError, type UpstreamConfig } from './engine.ts'
 import { generateVideo, VideoGenError } from './video-engine.ts'
+import { generateMusic, MusicGenError } from './music-engine.ts'
+import { executionMusicDecision, validateMusicIntent } from './music-model-catalog.ts'
 import { applyPlan, adoptPlan, planVideo, requirePrompt, VideoPlanError, type ChatCompleter } from './video-director.ts'
 import { describeVideoModel } from './video-model-catalog.ts'
 import { appendVideoHistory } from './video-store.ts'
+import { appendMusicHistory, readPendingMusicTasks, removePendingMusicTask, writePendingMusicTask } from './music-store.ts'
 import { appendHistory } from './history-store.ts'
 import { GenerationTaskQueue } from './task-queue.ts'
 import { VideoTaskQueue, type VideoTask } from './video-task-queue.ts'
+import { MusicTaskQueue } from './music-task-queue.ts'
 import { recordDiagnostic } from './diagnostics-store.ts'
 import { runCodeRender, type CodeChatCompleter } from './code-render-runtime.ts'
 import { CodeRenderError } from './code-render.ts'
-import type { ChatOptions, ChatTarget, HostChatClient } from './prompt-enhancer.ts'
-import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, VideoDirectorPlan, VideoGenerateRequest, VideoGenerateResult, VideoHistoryEntry, VideoResolution } from './protocol.ts'
+import { stripReasoning, type ChatOptions, type ChatTarget, type HostChatClient } from './prompt-enhancer.ts'
+import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, VideoDirectorPlan, VideoGenerateRequest, VideoGenerateResult, VideoHistoryEntry, VideoResolution, MusicGenerateRequest, MusicGenerateResult, MusicLyricsRequest } from './protocol.ts'
 
 /** A channel with its resolved API key (the settings doc holds the key
  *  separately so redacted reads never expose it). */
@@ -89,6 +93,8 @@ export class ImageGenerationRuntime {
   readonly queue: GenerationTaskQueue
   /** Video runs through its own queue: a render takes minutes, not seconds. */
   readonly videoQueue: VideoTaskQueue
+  /** Music runs through its own queue: submits are async upstream and survive page closure. */
+  readonly musicQueue: MusicTaskQueue
 
   constructor(
     private readonly resolve: () => ChannelsView,
@@ -103,6 +109,24 @@ export class ImageGenerationRuntime {
     // Video concurrency is 1: renders are minutes long and providers queue
     // them anyway, so parallel submits only make the queue less predictable.
     this.videoQueue = new VideoTaskQueue((request, signal) => this.runVideo(request, signal), 1)
+    this.musicQueue = new MusicTaskQueue((request, signal) => this.runMusic(request, signal), 1, {
+      readPending: readPendingMusicTasks,
+      writePending: writePendingMusicTask,
+      removePending: removePendingMusicTask,
+      recordFailure: input => {
+        recordDiagnostic({
+          phase: 'music-submit',
+          channel: 'music-queue',
+          model: input.model,
+          mode: input.mode,
+          url: 'local/music-queue',
+          method: 'LOCAL',
+          failureCode: input.code,
+          message: input.message,
+          hadAuth: false,
+        })
+      },
+    })
   }
 
   /**
@@ -176,6 +200,93 @@ export class ImageGenerationRuntime {
       seam?.complete,
       signal,
     )
+  }
+
+  /** Resolve the gateway channel for music. Music routing chooses a model, not a channel. */
+  private musicChannel(channelId: string | undefined, view: ChannelsView): RuntimeChannel | undefined {
+    return view.channels.find(candidate => candidate.id === channelId)
+      ?? view.channels.find(candidate => candidate.id === view.defaultChannelId)
+      ?? view.channels[0]
+  }
+
+  /**
+   * Generate one music task: route the user's intent to one engine, submit,
+   * poll, download, then persist the audio. There is deliberately no automatic
+   * fallback to another price tier: failure is retried explicitly by the user.
+   */
+  async runMusic(request: MusicGenerateRequest, signal?: AbortSignal): Promise<MusicGenerateResult> {
+    const invalid = validateMusicIntent(request)
+    if (invalid !== undefined) throw new MusicGenError(invalid, 'invalid-request')
+    const view = this.resolve()
+    const channel = this.musicChannel(request.channelId, view)
+    if (channel === undefined) {
+      throw new MusicGenError('当前账号没有可用的音乐渠道：请确认已登录，且账号有音乐模型权限', 'no-channels')
+    }
+    const decision = executionMusicDecision(request)
+    const effective: MusicGenerateRequest = {
+      ...request,
+      channel: channel.name,
+      upstream: decision.model,
+      priceCny: decision.priceCny,
+    }
+    const key = await apiKeyOf(channel)
+    const result = await generateMusic(
+      { apiUrl: channel.apiUrl, apiKey: key, apiUrlFull: channel.apiUrlFull, channelName: channel.name },
+      effective,
+      signal ?? new AbortController().signal,
+    )
+    try {
+      const history = await appendMusicHistory(effective, result.audios, {
+        ...result.scoreAbc === undefined ? {} : { scoreAbc: result.scoreAbc },
+        ...result.remoteTaskId === undefined ? {} : { upstreamTaskId: result.remoteTaskId },
+      })
+      const stored = history[0]
+      return {
+        audios: stored?.audios ?? [],
+        history,
+        ...result.scoreAbc === undefined ? {} : { scoreAbc: result.scoreAbc },
+        model: decision.model,
+        priceCny: decision.priceCny,
+        ...result.durationSeconds === undefined ? {} : { durationSeconds: result.durationSeconds },
+      }
+    } catch (error) {
+      return {
+        audios: result.audios.map(audio => ({
+          url: audio.sourceUrl,
+          sourceUrl: audio.sourceUrl,
+          mime: audio.mime,
+          bytes: audio.bytes.byteLength,
+          ...audio.duration === undefined ? {} : { duration: audio.duration },
+        })),
+        ...result.scoreAbc === undefined ? {} : { scoreAbc: result.scoreAbc },
+        model: decision.model,
+        priceCny: decision.priceCny,
+        ...result.durationSeconds === undefined ? {} : { durationSeconds: result.durationSeconds },
+        historyError: error instanceof Error ? error.message : String(error),
+      } as MusicGenerateResult
+    }
+  }
+
+  /** Use the host conversation model to draft structured lyrics without spending music quota. */
+  async writeMusicLyrics(request: MusicLyricsRequest, signal?: AbortSignal): Promise<string> {
+    const host = this.hostChat
+    if (host === undefined || !host.available()) throw new MusicGenError('当前没有可用的对话模型：请先在对话面板里选择一个模型', 'no-chat-model')
+    const answer = await host.complete({
+      temperature: 0.75,
+      maxTokens: 1800,
+      system: '你是中文歌词创作助手。根据用户主题写一首可直接用于 AI 音乐生成的分段歌词。使用 [Verse]、[Chorus]、[Bridge] 等段落标签；不要输出歌名、解释、Markdown 或额外说明。歌词应自然、有画面、避免陈词滥调，长度适中。',
+      content: `主题：${request.topic}\n语言：${request.language ?? '中文'}\n曲风：${request.style ?? '按主题自动判断'}`,
+      ...signal === undefined ? {} : { signal },
+    })
+    // Reasoning blocks must never enter the lyrics editor. A fenced answer is
+    // unwrapped rather than deleted: models often put the whole lyric sheet in
+    // one fence, and deleting the fence used to throw away the only content.
+    let cleaned = stripReasoning(answer).trim()
+    cleaned = cleaned.replace(/^```(?:[a-z]+)?\s*\n?/i, '').replace(/\n?```\s*$/i, '').trim()
+    const firstSection = /\[(intro|verse|chorus|bridge|outro)[^\]]*\]/i.exec(cleaned)
+    if (firstSection !== null && firstSection.index > 0) cleaned = cleaned.slice(firstSection.index).trim()
+    if (cleaned === '') throw new MusicGenError('对话模型没有返回可用歌词', 'empty-lyrics')
+    return cleaned
   }
 
   /** Generate one video: submit, poll, download, then persist the clip. */

@@ -202,6 +202,7 @@ export function gatewayChannel(inputs: {
   auth: 'api-key'
   models: { alias: string; id: string }[]
   videoModels: { alias: string; id: string }[]
+  musicModels: { alias: string; id: string }[]
 } {
   // 传输方式不足以选出可提交的条目：`upscale` 与 `edit_media` 也走 images 传输，但工作台
   // 不渲染它们（见目录契约）。所以按「传输 + 操作」成对过滤，渠道里只留真正能提交的。
@@ -221,6 +222,7 @@ export function gatewayChannel(inputs: {
     auth: 'api-key',
     models: modelsOf('images', 'generate_image'),
     videoModels: modelsOf('videos_task', 'generate_video'),
+    musicModels: modelsOf('videos_task', 'generate_music'),
   }
 }
 
@@ -302,10 +304,12 @@ export function modelOptionsOf(entries: readonly GatewayEntry[]): { model: strin
 /**
  * 目录里的条目能否被工作台渲染。
  * @param entries - 目录里的全部条目。
- * @returns 至少有图像或视频条目时为 true。
+ * @returns 至少有图像、视频或音乐条目时为 true。
  */
 export function hasRenderableEntries(entries: readonly GatewayEntry[]): boolean {
-  return entriesOfKind(entries, 'images').length > 0 || entriesOfKind(entries, 'videos_task').length > 0
+  return entriesOfKind(entries, 'images').length > 0
+    || entriesOfKind(entries, 'videos_task').length > 0
+    || entries.some(entry => entry.transport.kind === 'videos_task' && entry.operation === 'generate_music')
 }
 
 /**

@@ -40,6 +40,7 @@ import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-
 import { imageModelOptions, videoModelOptions } from './settings-scope.ts'
 import { gatewayChannel, gatewayDefaultAlias, gatewayUpstreamId } from './gateway-models.ts'
 import { VideoPanel } from './VideoPanel.tsx'
+import { MusicPanel } from './MusicPanel.tsx'
 import { clampGifFrameCount, clampGifFrameDurationMs, describeModel, GIF_FRAME_DEFAULT, GIF_FRAME_MAX, GIF_FRAME_MIN, GIF_FRAME_MS_DEFAULT, lifecycleNoticeKey, promptCharLimit, supportsGifOutput } from '../model-catalog.ts'
 import {
   addConversationAttachments, conversationInput, createConversationDrafts, releaseConversationDrafts,
@@ -715,7 +716,7 @@ const MODE_TABS = ['text', 'edit', 'video'] as const satisfies readonly PanelTab
 
 /** Top-level workspaces inside the panel. 'normal' is the classic studio;
  *  more task-oriented modes (prototype, …) can join alongside 'ecommerce'. */
-type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'outfit' | 'promo' | 'aplus'
+type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'outfit' | 'promo' | 'aplus' | 'music'
 
 /**
  * What the panel hands the canvas when the user asks to add something.
@@ -3591,7 +3592,7 @@ export function ImageGenPanel(props: {
         <div className={css.panelNav}>
         <ModuleTabs
           ariaLabel={tt('workspace.label')}
-          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : workspace === 'ppt' ? 4 : workspace === 'replica' ? 5 : workspace === 'outfit' ? 6 : workspace === 'promo' ? 7 : 8}
+          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : workspace === 'ppt' ? 4 : workspace === 'replica' ? 5 : workspace === 'outfit' ? 6 : workspace === 'promo' ? 7 : workspace === 'aplus' ? 8 : 9}
           onSelect={index => {
             if (index === 0) openTab('text')
             else if (index === 1) openTab('gallery')
@@ -3601,7 +3602,8 @@ export function ImageGenPanel(props: {
             else if (index === 5) setWorkspace('replica')
             else if (index === 6) setWorkspace('outfit')
             else if (index === 7) setWorkspace('promo')
-            else setWorkspace('aplus')
+            else if (index === 8) setWorkspace('aplus')
+            else setWorkspace('music')
           }}
           items={[
             { key: 'normal', label: tt('workspace.normal') },
@@ -3613,6 +3615,7 @@ export function ImageGenPanel(props: {
             { key: 'outfit', label: tt('outfit.title') },
             { key: 'promo', label: tt('promo.title') },
             { key: 'aplus', label: tt('aplus.title') },
+            { key: 'music', label: tt('workspace.music') },
           ]}
         />
         </div>
@@ -4364,6 +4367,11 @@ export function ImageGenPanel(props: {
           {/* ---------------------------------------------- A+ detail page */}
           {workspace === 'aplus' ? (
             <AplusWorkspace api={api} active={active && workspace === 'aplus'} modelGroups={modelGroups} defaultChannelId={defaultChannelId} connected={connected} />
+          ) : null}
+
+          {/* ------------------------------------------------------ music studio */}
+          {workspace === 'music' ? (
+            <MusicPanel api={api} active={active && workspace === 'music'} />
           ) : null}
 
           {/* -------------------------------------------------- video studio */}
