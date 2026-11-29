@@ -43,9 +43,11 @@
 |---|---|---|
 | music2 改谱重唱 | `task_MsyuCvtoNlX7hAaaaeYYy0amIdkVd1Yi` | 30s 完成；54.64s MP3；`Q=72/K:G` 谱头随编辑变化 |
 | music2 带谱改编 | `task_tbvqwsLKqZi7FYwjkOZ8KIe6Zydd7sap` | 37.8s 完成；90.80s MP3；返回 242 字符 ABC |
-| ace-step 快速改编 | `task_MLCldxTllYzJpHNJVPAFP3iwbKYGF0LH` | 20.5s 完成；15.00s MP3；`audio_duration=15` 精确生效 |
+| ace-step 快速改编 | `task_MLCldxTllYzJpHNJVPAFP3iwbKYGF0LH` | 20.5s 完成；15.00s MP3。输入参考也是 15s，所以这**不能**证明 cover 会读取 `audio_duration`；不要把它当参数契约证据 |
 
 重要事实修正：**music2 带谱改编不保证接近源长度**。15s 器乐参考音产出了 90.8s 音频。产品文案只能说“长度由谱面/曲式规划决定，返回可编辑谱”，不能承诺贴近源长。
+
+同样，ACE-Step cover 的 15s 结果只证明任务成功且没有原样返回；上游代码注释明确指出 cover 可能忽略 `audio_duration`。video-bgm 必须走 `t2m`，不要借用 cover 的参数语义。
 
 ### 1.3 网关能力目录已修好
 
@@ -64,6 +66,36 @@ params: lyrics
 ## 2. 本次交给下一位 Agent 的范围
 
 实现 N1–N3 并补齐测试。**不要顺手做 N4**。
+
+### 2.0 整体制作逻辑：三条用户链路怎么接上
+
+先按三条链路理解产品，不要只按 API 拼功能：
+
+- **音乐成品复用链**：写歌/配乐/改编/改谱 → 音乐历史 →「放到画布」→ 画布音频文件节点。这个节点用于试听、整理和随画布迁移；首版**不**把“音频节点连到视频节点”解释成合成指令。
+- **音乐版本迭代链**：历史作品 → 改谱/改编 → 新版本 → 再改。版本链回答“这一版从哪一版来”，不负责评价哪版更好。
+- **视频配乐链**：画布视频节点 → 生成配乐 → 试听 → 本地合成 → 新视频节点。只有这条链会产出带配乐的新视频。
+
+视频配乐链跨画布、付费生成、免费本地合成和资产回写，是最容易断的一条；端到端过程必须是：
+
+1. **用户在画布上已经有一条视频。** 视频节点仍是引用 video store/gallery 的节点，不把视频字节复制进画布文档。
+2. **用户从视频本身发起「配乐」。** 主入口是视频节点已有的 hover toolbar；右键菜单是平行入口。不要让用户先去音乐页猜“视频配乐”藏在哪里。
+3. **工作台切到音乐，并进入带上下文的 `video-bgm` 表单。** 顶部显示来源视频标题、节点记录的时长（缺失时写“提交时检测”）和“不会上传视频，只用它的时长在本地合成”的说明。用户只需要写氛围/情绪/乐器；真实时长仍以提交前宿主 ffprobe 为准。
+4. **提交前先本地预检，不通过就不收费。** 宿主解析视频 URL、用 ffprobe 测时长/音频流/宽高，并确认 ffmpeg 可用。视频不可解析、超过 300 秒、工具缺失，都在 ¥0.8 支付前失败。
+5. **用户明确看到价格后提交生成。** 生成中只有排队/生成中/等待时长，不伪造“正在扒谱/正在对齐节拍”等上游不存在的阶段。
+6. **音乐生成后先试听，不自动合成。** 用户可能不喜欢这条配乐；重生成才是再次付费。合成本地执行、免费，但必须由用户显式点击。
+7. **用户二选一：**「保留原声混入配乐」（原声 100%，配乐 40%）或「替换原声」。合成状态叫“本地合成中”，不要画成模型生成进度。
+8. **输出是一条新视频。** 写进视频历史；如果来源画布仍存在，就作为新视频节点放回原画布。原视频、原音乐、原画布节点都不覆盖。
+9. **后续迭代沿两条链走。** 音乐可以改谱/改编形成版本链；视频可以再次从新节点或原节点发起配乐。首版不做自动节拍对齐和完整时间线编辑。
+
+收费边界必须在 UI 和测试里一致：
+
+| 动作 | 是否收费 | 用户看到的承诺 |
+|---|---:|---|
+| 打开 video-bgm 表单；提交时的本地 ffprobe 预检 | 免费 | 先做检查，失败不扣费 |
+| 生成配乐 | ¥0.8 / 次 | 精控方案；用户确认后提交，主 UI 不暴露模型名 |
+| 重新生成一条配乐 | 再收 ¥0.8 | 明确是新的生成，不伪装成免费修改 |
+| 保留原声/替换原声合成 | 免费 | 本地 ffmpeg，可重复试两种模式 |
+| 把音乐/视频放到画布 | 免费 | 本地资产/引用操作 |
 
 ### N1：音乐一键放到画布（低风险，先做）
 
@@ -94,13 +126,14 @@ params: lyrics
 
 用户路径：
 
-1. 在画布视频节点上点「配乐」。
-2. 切到音乐工作台，进入 `video-bgm` 玩法，看到来源视频标题/时长。
+1. 在画布视频节点的 hover toolbar（或右键菜单）点「配乐」。
+2. 切到音乐工作台，进入 `video-bgm` 玩法，看到来源视频标题/节点记录时长和“本地预检失败不收费”的说明。
 3. 用户只写“想要什么氛围/情绪/乐器”；不要求理解模型。
-4. 生成支付的是一条 ACE-Step 精控配乐，默认价格 ¥0.8。
-5. 音乐完成后，用户显式点「合成到视频 · 免费」。
-6. 宿主用 ffmpeg 把视频与音乐合成为一条**新视频**，写进视频历史；如果来源在画布，则把新视频作为新视频节点放回画布。
-7. 原视频不被覆盖。
+4. 提交前宿主先解析视频并 ffprobe；视频不可用、超长或 ffmpeg/ffprobe 缺失时不收费。
+5. 预检通过后，生成支付的是一条 ACE-Step 精控配乐，默认价格 ¥0.8。
+6. 音乐完成后先试听，用户显式点「保留原声合成 · 免费」或「替换原声合成 · 免费」。
+7. 宿主用 ffmpeg 把视频与音乐合成为一条**新视频**，写进视频历史；如果来源画布仍存在，则把新视频作为新视频节点放回原画布。
+8. 原视频、原音乐、原画布节点不被覆盖。
 
 首版只给两个清晰选项：
 
@@ -120,7 +153,7 @@ params: lyrics
 7. 不把多 MB 音频写进 JSON 状态或画布文档。
 8. 不覆盖原视频、原音乐历史或已有画布资产。
 9. 不新增一套 ffmpeg 查找/进程执行逻辑；复用 `src/video-tools.ts` 的 `findTool/runProcess/describeTools/tail` 模式。
-10. 首版不做「历史音乐 + 历史视频」的合成入口；唯一的合成入口是“刚生成完配乐的那张结果卡”。用户关了页面就只能重新生成（或等后续版本）。这条是范围决定，不是遗漏。
+10. 首版不做“任意历史音乐 + 任意历史视频”的自由配对入口；但**已经按 video-bgm 生成的音乐必须保存 `targetVideo`**，之后从音乐历史里仍能继续免费合成。任务行在宿主内存里最多保留 30 条，宿主重启后只剩历史，不能把这条已付费配乐变成“只能重新生成”。自由配对是范围决定；丢失已生成配乐的合成上下文不是范围决定，是必须修的问题。
 11. 不为配乐合成拓宽 `VideoMode`：产物先用 `'compose'` 落库。已知代价是视频历史与画布徽标会显示「拼接合成」（`src/client/locales.ts:1703` 的 `video.mode.compose`），对配乐产物是不准确的标签。**待定项**：如果用户后来要求区分，加一个 `'bgm'` 字面量即可（3 个语言表各 1 键 + `VideoMode` 加一项），不要现在顺手做。
 
 ## 4. 技术设计
@@ -161,7 +194,7 @@ canvasImport: '/api/dsh-imagegen/music/canvas-import'
    - `originId`: `entry.id`
 5. 返回 asset。
 
-`extension` 的来源要写死，别留成形容词：优先取 `audio.url` 里的后缀（`path.extname`），没有就用 `mime → EXTENSION_BY_MIME`，两者都没有才 `.mp3`。`title` 不必在这里 sanitize——`putFile` 会过 `safeFileName`；但**名字里必须带正确后缀**，否则它会退化成 `.bin` 或落到 `isBlockedFileName`。
+`extension` 的来源要写死，别留成形容词：优先取 `audio.url` 里的后缀（`path.extname`），没有就用 `mime → EXTENSION_BY_MIME`，两者都没有才 `.mp3`。`title` 不必在这里 sanitize——`putFile` 会过 `safeFileName`。名字里带上正确后缀是为了用户下载后可识别；资产文件本身的扩展名主要由真实 MIME 决定，不要把“文件名后缀”误当成安全边界。
 
 容量与类型都已确认可用，不要再自己加一层判断：`putFile` 允许 `audio/*`，上限 `MAX_CANVAS_FILE_BYTES = 50MB`（`src/canvas-store.ts:11`），生成的 90s MP3 远在阈值内。
 
@@ -250,12 +283,13 @@ pending task 的精简 request 也要带 `sourceEntryId`，否则重启恢复后
 
 #### 请求协议
 
-`MusicGenerateRequest` 增加：
+先在 `src/protocol.ts` 定义并复用同一个 target 类型，不要在客户端/宿主各写一份：
 
 ```ts
-targetVideo?: {
+export interface MusicVideoTarget {
   url: string
   mime?: string
+  /** Client hint only at parse time; the host overwrites it with the probed duration before submit. */
   durationSeconds?: number
   title?: string
   nodeId?: string
@@ -263,50 +297,61 @@ targetVideo?: {
 }
 ```
 
-这条视频**不发给音乐引擎**。它只用于：
-
-- 表单展示来源；
-- 决定配乐目标时长；
-- 本地合成时定位视频文件。
-
-三个落点，少一个就有“平时正常、重启/换机才坏”的 bug：
-
-1. `parseMusicRequest`（`src/routes.ts:1060`）必须放行 `targetVideo`。**同时注意第 1063 行的 `play` 兜底**：它把任何未知值映射成 `'song'`，所以 `'video-bgm'` 不放行会被当成写歌**真的提交并计费**，而不是报错。
-2. **`targetVideo` 要写进 pending 镜像**（`PendingMusicTask.request`，含 `url/mime/durationSeconds/title/nodeId/canvasId`，都是纯文本，没有字节）。理由：任务在重启后完成时，如果 request 里没有 `targetVideo`，结果卡就没有「合成」按钮，而这次 ¥0.8 已经付过了。写三处同 §4.2：类型、`music-task-queue.ts:59` 的镜像、`music-task-queue.ts:161` 的恢复。
-3. 客户端拿到的 `MusicTaskSummary.request` 会带上这些字段，所以结果卡可以直接从任务行判断“这条是配乐任务”，不必再加一个并行的状态。
-
-#### 路由规则
-
-`routeMusic` 已有 `video-bgm → ace-step`，保留。`validateMusicIntent` 改为真正校验：
-
-- `targetVideo` 必填，且 `url` 是宿主后续能解析成本地视频文件的 URL。
-- `durationSeconds` 以视频时长为准，采用 `durationMode:'exact'`。
-- 视频时长 > 300s：明确报错，要求先剪片段。
-- 视频时长 < 5s：仍按 5s 生成，合成时裁到视频长度；UI 要写明这一点。
-- 不携带 lyrics、abc、referenceAudio。
-- BPM/keyScale 可允许作为高级精控，但首版 UI 不必露出；若用户填了就按 ACE-Step body 正常传。
-
-#### 画布入口
-
-入口是**右键菜单**，不是 hover 工具条——画布没有 hover 工具条，别新造一个。要改三处：
-
-- `src/client/canvas/context-menu.tsx`：`node.type === 'video' && videoOf(node).url !== ''` 那个分支里（预览 / 下载 / 抓末帧三项旁边，约 152 行）加「配乐」；
-- 同文件的 `CanvasContextMenuActions`（76 行）加这个动作的签名；
-- `src/client/CanvasWorkspace.tsx` 的 `contextMenuActions` memo（约 7169 行）实现它。
-
-点击后 parent 记录：
+`MusicGenerateRequest` 与 `MusicHistoryEntry` 都增加：
 
 ```ts
-musicVideoTarget = { url, mime, duration, title, nodeId, canvasId }
+targetVideo?: MusicVideoTarget
 ```
 
-数据全在节点上，不要为了填这个对象再发一次请求：URL/MIME/时长取 `node.metadata.video`，标题取 `node.title`，画布 id 取当前 `document.id`。
+这条视频**不发给音乐引擎**。它只用于：表单展示来源、宿主预检、决定配乐目标时长、本地合成时定位视频文件。
 
-然后切到音乐 workspace。`MusicPanel` 用该 target 初始化 `play='video-bgm'`。
+`targetVideo` 必须穿过四处，少一处就会有“平时正常、重启/换机才坏”的 bug：
 
-处理完一次要清理 target；否则下次进入音乐面板会莫名其妙仍在视频配乐模式。参考 `openCanvasId/onOpenCanvasHandled` 的一次性语义。
+1. `parseMusicRequest`（`src/routes.ts:1060`）必须放行 `targetVideo`。**同时注意第 1063 行的 `play` 兜底**：它把任何未知值映射成 `'song'`，所以 `'video-bgm'` 不放行会被当成写歌**真的提交并计费**，而不是报错。解析时必须新建一个只含 `url/mime/durationSeconds/title/nodeId/canvasId` 的白名单对象，不能把客户端 object 原样塞进 request；`title` 裁到 160 字符，非字符串/非有限数字字段直接省略。
+2. `PendingMusicTask.request` 的类型、提交成功时手抄的 pending 镜像、恢复时重建 request 的三处都要带 `targetVideo`（都是纯文本，没有字节）。
+3. `MusicHistoryEntry` 也要带 `targetVideo`：`appendMusicHistory` 目前是逐字段手抄（`src/music-store.ts:93`），不显式复制就会丢。它很小，必须持久化；这样宿主重启且任务已完成后，用户仍能从历史中的这条配乐继续免费合成。
+4. 客户端结果卡从 `MusicTaskSummary.request.targetVideo` 判断“这条是配乐任务”；历史卡从 `MusicHistoryEntry.targetVideo` 判断“这条配乐可以继续合成”。两者是同一份元数据，不做第二套平行状态。
 
-面板里要顺手改的文案函数（否则 video-bgm 会显示“写歌”的标题、副标题和按钮）：`playTitle` / `playSubtitle` / `promptPlaceholder` / `submitLabel` / `routeReason`（`src/client/MusicPanel.tsx:47–81`）各加一条 video-bgm 分支，并新增对应的 locale 键。
+#### 提交前 preflight：先检查，后收费
+
+`validateMusicIntent` 仍保持纯函数，只做结构性校验：`targetVideo` 必填、URL 非空、不能携带 lyrics/abc/referenceAudio、明显的声明时长超限可以先拒绝。它不读文件、不跑进程。
+
+真正的视频检查必须在 `MUSIC_API.submit` 路由里、`runtime.musicQueue.submit` 之前完成。流程：
+
+1. 只允许宿主自己的两种已发布视频 URL：`VIDEO_API.file/<file>` 与 `GALLERY_API.videoFile/<file>`。解析失败返回 `video-unresolvable`。
+2. 用 ffprobe 实测：时长、是否有音频流、视频流宽度/高度、codec/format；rotation/display matrix 能读到就读，读不到不阻塞。
+3. 找不到 ffmpeg/ffprobe：返回 `bgm-tools-missing`（附 `describeTools`），**不提交计费任务**。
+4. probe 失败：返回 `bgm-probe-failed`，不提交计费任务。
+5. 实测时长 >300s：返回明确错误，要求先剪片段，不提交计费任务。
+6. 视频 codec/container 不能用 `-c:v copy` 装进 mp4 时返回 `bgm-unsupported-video`，不提交计费任务。首版接受 copy-compatible mp4/mov 里的 h264/hevc；其他组合不为它们静默重编画面。插件自身生成的 mp4 是主路径。
+7. 实测时长 <5s：按 5s 生成，合成时裁到视频长度；UI 在提交前写明这一点。
+8. preflight 成功后，用实测值重写 `targetVideo.durationSeconds`；生成目标时长用 `max(5, Math.ceil(实测时长 * 10) / 10)` 写进 `request.durationSeconds`，并设 `durationMode:'exact'`。ACE-Step 的 `audio_duration` 接受数字，但它只是目标锚点，不承诺毫秒级等长：产出偏长就在本地裁掉，偏短就在本地循环补齐。不要相信客户端声明值。
+
+这一步实现于 `src/clip-bgm.ts` 的 probe 半层（Slice C 先落 probe，Slice D 再落 mix）。`validateMusicIntent` 保持可离线单测；preflight 用注入的假 probe 测路由。
+
+`routeMusic` 已有 `video-bgm → ace-step`，保留。生成 body 是 ACE-Step `t2m` 并携带目标 `audio_duration`，不带歌词/ABC/reference audio。这里的 `durationMode:'exact'` 是内部路由意图，不是对用户承诺“毫秒级等长”；最终对齐由本地 loop/trim 完成。BPM/keyScale 可作为高级精控允许，但首版 UI 不必露出。
+
+#### 画布入口与 parent 接线
+
+入口不是“只能右键菜单”。源码里视频节点已经有 hover toolbar（`src/client/canvas/node-body.tsx` 的视频分支），所以正确交互是：
+
+- **主入口：视频节点 hover toolbar 的「配乐」按钮**，放在抓末帧/收藏附近；
+- **平行入口：视频节点右键菜单的「配乐」**，与预览/下载/抓末帧并列。
+
+要改的接缝：
+
+1. `src/client/canvas/node-body.tsx`：视频 hover toolbar 加按钮；`NodeBodyActions` 加 `requestVideoBgm(node)`。
+2. `src/client/CanvasWorkspace.tsx`：`nodeBodyActions` memo 实现该动作；`CanvasWorkspaceProps` 新增 `onVideoBgmRequest?: (target: MusicVideoTarget) => void`。
+3. `src/client/canvas/context-menu.tsx`：视频节点分支加菜单项；`CanvasContextMenuActions` 加同名动作。
+4. `src/client/CanvasWorkspace.tsx`：`contextMenuActions` memo 复用同一个 `requestVideoBgm` 实现，不复制逻辑。
+5. `src/client/ImageGenPanel.tsx`：给 `CanvasWorkspace` 传 `onVideoBgmRequest`，把 target 写入 `musicVideoTarget` 并切到 `workspace='music'`。
+6. `MusicPanel` props 新增 `videoTarget?: MusicVideoTarget` 与 `onVideoTargetHandled?: () => void`；effect 消费一次后必须调用 handled，否则下次进入音乐会莫名停留在 video-bgm。
+
+target 数据全在节点上，不要为了填它再发一次请求：URL/MIME/时长提示取 `node.metadata.video`，标题取 `node.title`，画布 id 取当前 `document.id`，节点 id 取当前节点。这里的 duration 只是显示 hint，提交前会被宿主 ffprobe 实测值覆盖。
+
+`MusicPanel` 初始化 `play='video-bgm'` 后，要顺手改这些文案函数，否则会显示“写歌”的标题、副标题和按钮：`playTitle` / `playSubtitle` / `promptPlaceholder` / `submitLabel` / `routeReason`（`src/client/MusicPanel.tsx:47–81`）各加一条 video-bgm 分支，并新增对应 locale 键。表单隐藏歌词编辑器、成曲档、cover strength、ABC 编辑器。
+
+视频配乐在左侧玩法导航里也要有一个**发现入口**，但它不是可空手进入的普通玩法：没有 target 时显示为禁用/提示态「从画布视频节点发起」，点击只给说明，不切换表单、不提交；有 target 时它是当前玩法。用户手动切去写歌/配乐/改编/改谱时清空 target；失败任务的“修改参数重试”如果仍是 video-bgm，必须恢复同一个 target，否则重试会因为缺 target 被宿主拒绝。
 
 #### 合成 API
 
@@ -321,11 +366,11 @@ mixVideo: '/api/dsh-imagegen/music/mix-video'
 ```ts
 {
   musicEntryId: string
-  videoUrl: string
   mode: 'mix' | 'replace'
-  canvasId?: string
 }
 ```
+
+宿主从 `musicEntryId → MusicHistoryEntry.targetVideo` 取视频 URL 与画布上下文；客户端不再单独传 `videoUrl/canvasId`。这样有两个好处：用户不能拿同一条音乐手工拼到任意视频上（自由配对仍是显式非目标），也不会因为客户端重新发送一份不一致的 target 而产出来源错误的视频。历史没有 `targetVideo` 时返回 `bgm-target-missing`，只在旧数据/异常数据上出现。
 
 响应：
 
@@ -337,17 +382,18 @@ mixVideo: '/api/dsh-imagegen/music/mix-video'
 }
 ```
 
-`videoUrl` **只接受宿主自己的两种已发布视频 URL**（`VIDEO_API.file/<file>` 与 `GALLERY_API.videoFile/<file>`），解析走 §宿主实现 里抽出的那个纯函数；解析不出来一律 `video-unresolvable`，永远不要把请求里的字符串当文件路径用。其余失败码要各自可辨，客户端据此决定“能不能重试”：`music-not-found`、`music-audio-missing`、`bgm-tools-missing`（ffmpeg/ffprobe 找不到，附 `describeTools`）、`bgm-probe-failed`、`bgm-encode-failed`（带 stderr 尾部）、`video-publish-failed`。
+`targetVideo.url` 只接受宿主自己的两种已发布视频 URL，解析不出来一律 `video-unresolvable`，永远不要把历史里的字符串当文件路径用。其余失败码要各自可辨，客户端据此决定“能不能重试”：`music-not-found`、`music-audio-missing`、`bgm-target-missing`、`bgm-tools-missing`、`bgm-probe-failed`、`bgm-unsupported-video`、`bgm-encode-failed`（带 stderr 尾部）、`video-publish-failed`。
 
 这个接口**免费**，不产生上游调用；它也不该出现在任何计费/价格文案里。
 
 #### 宿主实现
 
-新增 `src/clip-bgm.ts`，不要塞进 `music-engine.ts`。这个文件必须能离线测，所以**把“算什么命令”和“跑命令”分开**：
+新增 `src/clip-bgm.ts`，不要塞进 `music-engine.ts`。这个文件必须能离线测，所以把“算什么命令”和“跑命令”分开：
 
-- 纯函数（导出，`scripts/smoke-bgm.mjs` 直接断言 argv）：
-  - `bgmDurationPlan({ videoSeconds, videoHasAudio, musicSeconds, mode })` → 决定 `loop`/`trim`、要不要 `amix`；
-  - `buildBgmMixArgs(...)` → 返回完整 argv。
+- 纯函数（导出，`scripts/smoke-bgm.mjs` 直接断言）：
+  - `bgmDurationPlan({ videoSeconds, videoHasAudio, musicSeconds, mode })` → 决定 `loopMusic`、目标时长、要不要 `amix`；
+  - `canCopyVideoToMp4({ codecName, formatName })` → 首版只接受 h264/hevc 且 format 为 mp4/mov 家族；webm/mkv/其他 codec 一律 false；
+  - `buildBgmMixArgs(...)` → 返回完整 argv，测试逐项断言顺序。
 - 执行层：`createClipBgmMixer()`，内部用 `findTool('ffmpeg') / findTool('ffprobe') / runProcess`，构造方式与 `createClipComposer()` 相同（无参、首次使用时才解析工具路径）。
 
 URL/路径解析：
@@ -355,51 +401,96 @@ URL/路径解析：
 - 视频 URL → 本地文件：把 `clip-compose.ts` 的 `videoFileFrom`（约 321 行）连同 `CLIP_SOURCES` 抽成可导出的小函数，配乐与拼接共用一份，不要复制第三份。
 - 音乐：`musicEntryId → entry.audios[0].url → readMusicFile(file).path`。宿主直接读本地文件，不要经过 HTTP。
 
-ffprobe 必须测量：视频时长、视频是否有音频流、输出时长。**时长以 ffprobe 实测为准**：submit 时宿主拿不到 ffprobe 结果，只能信客户端声明的 `durationSeconds`（所以 >300s 的拒绝、<5s 的下限都基于声明值）；合成时再实测，并在实测值上裁剪。两者不一致**不报错**——按实测长度出片。
+ffprobe 必须测量：输入视频时长、是否有音频流、宽度、高度、codec/format、音乐时长、输出时长；rotation/display matrix 能读到就记录。音乐时长不能信历史里的上游返回值，因为它可能缺失或只是容器元数据。提交和合成两次都以实测值为准。两者不一致不报错，按合成时的实测长度出片。宽高读不到时按 `bgm-probe-failed` 失败，因为产物元数据必须说真话。
 
-ffmpeg 写法要定死，别留给实现者临场发挥：
+ffmpeg argv 顺序定死：
 
-- 画面**不重编、不缩放**：`-c:v copy`。绝对不要套用 `buildStitchArgs`，它会把画面 scale+pad 到 1280×720（`clip-compose.ts:195`），配乐不该改变分辨率。
-- 声音一律重编成 AAC（`-c:a aac -b:a 192k`），因为要做 `atrim`/`amix`。
-- 用 `-map 0:v:0` 显式映射视频轨；音频轨按模式映射，不依赖默认流选择。
-- 定长：`-t <视频实测时长>`（有 `-stream_loop` 时 `-shortest` 不可靠），并加 `-movflags +faststart`。
-- 音乐短于视频：输入加 `-stream_loop -1`，滤镜 `atrim=0:<时长>,asetpts=N/SR/TB`；音乐长于视频：`atrim=0:<时长>`。
-- `replace` 或视频无音频：只映射处理后的音乐，**不要引用 `[0:a]`**（不存在的流会让 ffmpeg 直接失败）。
-- `mix` 且视频有音频：`[0:a]volume=1.0[a0];[1:a]volume=0.4[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0`。
-- 限制器：`alimiter` 不是所有 ffmpeg 构建都带。按带 `alimiter=limit=0.95` 写，拿不到该 filter 时降级为两段 `volume=0.9`；降级要在诊断日志里说出来，不要静默换算法。
-- 输出永远是新 mp4，不写回输入。
+```text
+ffmpeg -hide_banner -y
+  -i <video>
+  [-stream_loop -1] -i <music>        # 仅 musicSeconds < videoSeconds 时循环
+  -filter_complex <filter>
+  -map 0:v:0 -map [aout]
+  -t <videoSeconds>
+  -c:v copy -c:a aac -b:a 192k
+  -movflags +faststart
+  <output.mp4>
+```
 
-发布产物：**不要直接复用 `ClipComposer.publish`**。它把 `aspectRatio` 写死 `'16:9'`、`resolution` 写死 `1280x720`（`clip-compose.ts:447`），配乐产物用它会得到一条元数据说谎的视频历史（画布徽标、视频历史、画廊都读这两个字段）。两条路任选一条：
+filter 定死两种形状。`D` 是视频实测秒数（三位小数）：
+
+```text
+# replace，或 mix 但源视频无音频：
+[1:a]atrim=0:D,asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume=1.0[aout]
+
+# mix 且源视频有音频：
+[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=1.0[orig];
+[1:a]atrim=0:D,asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.4[bgm];
+[orig][bgm]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]
+```
+
+约束：
+
+- 画面**不重编、不缩放**：`-c:v copy`。绝对不要套用 `buildStitchArgs`，它会把画面 scale+pad 到 1280×720（`clip-compose.ts:195`）。
+- `-t` 是输出选项，放在 `-map` 后、编码参数前；不要依赖 `-shortest`。
+- `replace` 或视频无音频时绝不引用 `[0:a]`。
+- `normalize=0` 必须显式写出，否则 ffmpeg 默认 normalize 会改变“原声 100%、配乐 40%”的实际响度关系。
+- `alimiter` 缺失时把同一位置换成单段 `volume=0.9`。执行层只在 stderr 明确是 `No such filter: 'alimiter'` 时重建 argv 重试一次，并在诊断里说明；其他编码错误不伪装成可重试。
+- 输出永远是新 mp4，不写回输入。输出必须再 ffprobe：有时长、有音频流；时长与源视频差值 ≤0.2s 才算成功。
+
+发布产物：**不要直接复用 `ClipComposer.publish`**。它把 `aspectRatio` 写死 `'16:9'`、`resolution` 写死 `1280x720`（`clip-compose.ts:447`）。两条路任选一条：
 
 1. 给 `publish` 入参加可选 `aspectRatio/resolution`（默认维持现值，拼接行为不变）；或
 2. 抽一个更小的 `publishVideoBytes()`，拼接和配乐都调它。
 
-产物元数据：`mode: 'compose'`（见 §3 第 11 条的已知显示债务）、`model: 'ffmpeg'`、`seconds` 用实测时长、`aspectRatio/resolution` 用**源视频的**、`prompt` 写清“配乐合成”。`appendVideoHistory` 会自己抽海报帧，不用额外处理。
+产物元数据：`mode: 'compose'`（见 §3 第 11 条的已知显示债务）、`model: 'ffmpeg'`、`seconds` 用实测时长、`resolution` 用源视频实测 `宽x高`；`aspectRatio` 用旋转后的显示宽高约分成 `16:9`/`9:16` 一类比例，无法约分时用两位小数比值；`prompt` 写清“配乐合成”。`appendVideoHistory` 会自己抽海报帧，不用额外处理。
 
-可测性：路由依赖里加一个可选的 `bgmMixer`（像 `src/routes.ts` 的 `canvas.putFile` 那样可选），smoke 测试注入假的实现来验“路由确实调了它、错误码正确”；真实 ffmpeg 只作为本机额外验证（`FFMPEG_PATH`/`FFPROBE_PATH` 是现成的替换入口，见 `src/video-tools.ts:209`）。
+可测性：路由依赖里加一个可选的 `bgmMixer`，smoke 测试注入假的实现来验“路由确实调了它、错误码正确”；真实 ffmpeg 只作为本机额外验证（`FFMPEG_PATH`/`FFPROBE_PATH` 是现成替换入口）。
 
 失败必须保留具体 ffmpeg/ffprobe stderr 尾部（`tail()`），但不要泄露本机绝对路径以外的敏感信息。
 
-#### 客户端合成状态
+#### 客户端合成状态与回画布
 
-音乐完成且 request 带 `targetVideo` 时，结果卡显示：
+音乐完成且 request/history 带 `targetVideo` 时，结果显示：
 
 - 「试听配乐」
 - 「保留原声合成 · 免费」
 - 「替换原声合成 · 免费」
 
-点击后进入本地 `mixing` 状态；这不是上游任务，不要把它画成模型生成进度。状态按 `taskId + mode` 记，不要做成全局一个布尔：同一条配乐两个按钮要各自独立。合成成功后**两个按钮仍然可用**（免费，用户可能先试 `mix` 再换 `replace`），只在各自请求飞行中禁用。
+点击后进入本地 `mixing` 状态；这不是上游任务，不要把它画成模型生成进度。状态按 `taskId/entryId + mode` 记，不要做成全局一个布尔：同一条配乐两个按钮要各自独立。合成成功后两个按钮仍然可用（免费，用户可能先试 `mix` 再换 `replace`），只在各自请求飞行中禁用。
+
+交互状态必须按这张表实现，不要只写“成功 toast”：
+
+| 状态 | 用户看到 | 可用动作 |
+|---|---|---|
+| 刚进 video-bgm | 来源视频 chip、节点记录时长、价格、免费预检说明 | 编辑提示词、提交、离开玩法 |
+| 提交中/preflight | “正在免费检查视频与本地合成工具” | 等待；不重复提交 |
+| preflight 失败 | 明确失败原因与“未产生费用” | 修正后重试；不扣费 |
+| 上游生成中 | 排队/生成中/等待秒数 | 取消；不伪造细分阶段 |
+| 生成完成未合成 | 音频播放器、两个免费合成按钮 | 试听、重新生成、合成 |
+| 本地合成中 | “本地合成中”，对应按钮禁用 | 等待；另一个模式不并发 |
+| 合成失败 | “配乐已生成，合成失败”+ 可辨步骤 | 免费重试，不要求重新生成 |
+| 合成成功 | 新视频历史/画布节点提示 | 播放新视频、再试另一种模式 |
+| 目标画布缺失 | “视频已保存到视频历史，但原画布不存在” | 打开视频历史；不误投其他画布 |
 
 成功：
 
 - 刷新视频历史；
-- 如果有 `canvasId/nodeId`，用现有 `canvasImportRequest` video 分支把新视频加回画布（该分支在 `src/client/CanvasWorkspace.tsx:5166`，只建引用节点、不复制字节）；
+- 如果 target 有 `canvasId`，把新视频放回**那张画布**，不是当前碰巧打开的画布；
 - 不清除原音乐历史。
+
+回画布必须一次性闭合，不然会落到错误画布：
+
+1. 扩展 `CanvasImportRequest` 的 video 分支，加可选 `canvasId`。
+2. parent 同时设置 `openCanvasId=target.canvasId` 与 `canvasImportRequest={source:'video',canvasId,...}`。
+3. `CanvasWorkspace` 的 video import 分支在 request 带 `canvasId` 且当前 `document.id` 不等于它时**不处理也不消费**；等 open effect 切到目标画布后再处理。
+4. 如果目标画布已删除/打不开，清理 request，提示“视频已保存到视频历史，但原画布不存在”，不要落到别的画布。
 
 失败：
 
 - 明确显示“配乐已生成，合成失败”，保留重试按钮；
 - 不要让用户以为需要重新付费生成音乐。
+- 如果音乐本身带 `resultHistoryError`（音频没有写进本地历史），合成按钮不伪装可用：显示“本地保存失败，暂不能合成”，保留播放/下载已有结果；这是磁盘/持久化故障，不引导用户重复付费。
 
 产物在视频历史/画布徽标里会显示「拼接合成」（`video.mode.compose`）。这是 §3 第 11 条记录的已知债务，首版接受，不要临时改 `VideoMode`。
 
@@ -413,7 +504,7 @@ ffmpeg 写法要定死，别留给实现者临场发挥：
 
 1. **`parseMusicRequest`（`src/routes.ts:1060`）**：逐字段白名单。任何新协议字段（`sourceEntryId`、`targetVideo`）和新的 `play` 值（`video-bgm`，第 1063 行的兜底会把它变成 `song`）都要在这里放行。
 2. **`src/index.ts`**：宿主对外的导出面，也是 smoke 套件唯一的取数口（`scripts/smoke-*.mjs` 一律 `import('../lib/index.js')`）。新增的可测纯函数、`createClipBgmMixer` 一类构造器必须在这里导出；要让路由能注入假实现，注入点也在这一层（参考 `composer: createClipComposer()`，约 878 行）。
-3. **`src/client/canvas/context-menu.tsx`**：视频节点的右键菜单项和它对应的 `CanvasContextMenuActions`。画布没有 hover 工具条，别新造。
+3. **画布视频入口是一组，不是一个文件**：hover toolbar 在 `src/client/canvas/node-body.tsx`，右键菜单在 `src/client/canvas/context-menu.tsx`，动作集合分别在 `NodeBodyActions` / `CanvasContextMenuActions`，实现都在 `CanvasWorkspace.tsx` 的 memo 里。只说“加按钮”会漏掉动作类型或 parent callback。
 4. **`src/client/locales.ts` 的三张表**：`zh` / `en` / `ru`（第 5、2038、4054 行起）。新增文案三处都要有；`en`/`ru` 不许留空。
 
 ### Slice A：音乐进画布
@@ -452,23 +543,26 @@ ffmpeg 写法要定死，别留给实现者临场发挥：
 主要文件：
 
 - `src/music-model-catalog.ts`
-- `src/protocol.ts`
-- `src/routes.ts`（`parseMusicRequest` 放行 `play: 'video-bgm'` 与 `targetVideo`）
-- `src/music-store.ts` + `src/music-task-queue.ts`（`targetVideo` 进 pending 镜像与恢复）
+- `src/protocol.ts`（`MusicVideoTarget`、request/history 字段）
+- `src/routes.ts`（`parseMusicRequest` 放行 `play: 'video-bgm'` 与 `targetVideo`；提交前调用 probe/preflight）
+- `src/clip-bgm.ts`（先落 probe 半层；Slice D 再补 mix）
+- `src/index.ts`（导出 probe/mixer seam，接入路由依赖）
+- `src/music-store.ts` + `src/music-task-queue.ts`（`targetVideo` 进 pending、恢复与历史）
 - `src/client/ImageGenPanel.tsx`
 - `src/client/MusicPanel.tsx`
 - `src/client/CanvasWorkspace.tsx`
+- `src/client/canvas/node-body.tsx`
 - `src/client/canvas/context-menu.tsx`
 - `src/client/locales.ts`
 - `scripts/smoke-music.mjs`
 
-先写失败测试：`video-bgm` 不再被通用预留文案拒绝；缺 target 仍拒绝；>300s 拒绝；<5s 按 5s 生成但 target 保留真实视频时长；body 走 ACE-Step exact duration；`parseMusicRequest` 不再把 `video-bgm` 改写成 `song`；pending 往返后 `targetVideo` 仍在。
+先写失败测试：`video-bgm` 不再被通用预留文案拒绝；缺 target 仍拒绝；probe 实测 >300s 拒绝且不进入队列；probe/工具缺失时不收费；<5s 按 5s 生成但 target 保留真实视频时长；body 走 ACE-Step `t2m` 并携带目标 `audio_duration`；`parseMusicRequest` 不再把 `video-bgm` 改写成 `song`；pending 往返后 `targetVideo` 仍在；完成落库后 `MusicHistoryEntry.targetVideo` 仍在。
 
 ### Slice D：ffmpeg 合成
 
 主要文件：
 
-- `src/clip-bgm.ts`（新增）
+- `src/clip-bgm.ts`（在 Slice C 的 probe 半层上补 mix）
 - `src/clip-compose.ts`（抽出可共用的 URL→本地文件解析；必要时给 `publish` 加尺寸入参）
 - `src/routes.ts`
 - `src/index.ts`（导出纯函数/构造器，接上路由注入）
@@ -511,14 +605,17 @@ pnpm test
 1. 视频无原声 + `mix`：不会引用不存在的 `[0:a]`。
 2. 视频有原声 + `mix`：有 `amix`，原声/配乐 volume 正确。
 3. `replace`：不映射原声。
-4. 音乐短于视频：循环并 trim 到视频时长。
+4. 音乐短于视频（以 ffprobe 实测音乐时长判断）：循环并 trim 到视频时长。
 5. 音乐长于视频：trim 到视频时长。
 6. 输出为空/ ffmpeg 非零退出：错误可辨。
 7. 不写回输入文件，也不覆盖源视频文件。
 8. 产物进视频历史并返回 served URL。
 9. argv 里没有 `scale`/`pad`，画面是 `-c:v copy`（分辨率不被改变）。
 10. 产物元数据的 `resolution`/`aspectRatio` 取自**源视频**，不是硬编码的 1280×720。
-11. 缺 ffmpeg/ffprobe 时返回 `bgm-tools-missing`，不是抛裸异常。
+11. 缺 ffmpeg/ffprobe 时返回 `bgm-tools-missing`，不是抛裸异常；提交前 preflight 也不会进入计费队列。
+12. argv 精确顺序符合 §4.3：`-stream_loop -1` 只作用于音乐输入、`-t` 在输出侧、`-map 0:v:0` 与 `-map [aout]` 都存在。
+13. `mix` 滤镜里音乐先 `atrim/asetpts` 再 `volume=0.4`，`amix` 用 `duration=longest` 且 `normalize=0`；`alimiter` 缺失时的降级可辨。
+14. `canCopyVideoToMp4` 对 h264/mp4、hevc/mov 返回 true，对 vp9/webm、av1/mkv 返回 false。
 
 ### 6.2 交互测试
 
@@ -529,9 +626,11 @@ pnpm test
 1. 音乐历史点「放到画布」后，parent 切到 canvas 且 import request 只处理一次。
 2. 改谱提交会带 `sourceEntryId`。
 3. 历史音频点「改编它」后提交会带同一个 `sourceEntryId`。
-4. 视频节点点「配乐」后，音乐面板进入 `video-bgm`，不显示歌词编辑器/成曲档，且标题/按钮文案不是“写歌”那套。
-5. 完成后出现两个合成按钮；点击后按钮禁用，失败可重试；合成成功不会清掉音乐历史。
-6. 主 UI 仍没有模型下拉，用户文案仍不出现模型名。
+4. 视频节点 hover toolbar 点「配乐」后，音乐面板进入 `video-bgm`；右键菜单的同一入口也走同一个 parent callback。表单不显示歌词编辑器/成曲档，且标题/按钮文案不是“写歌”那套；无 target 时该玩法只显示“从画布视频节点发起”的提示态。
+5. 来源芯片显示视频标题与节点记录时长；preflight 失败时不产生上游音乐任务，用户看到“未收费”的明确错误。
+6. 完成后出现两个合成按钮；点击后对应按钮禁用，失败可重试；合成成功不会清掉音乐历史。
+7. 宿主重启且任务完成后，从历史里的这条配乐仍能看到合成入口。
+8. 主 UI 仍没有模型下拉，用户文案仍不出现模型名。
 
 ### 6.3 真实网关验收（需要用户另行批准付款）
 
@@ -539,9 +638,10 @@ N1/N2 不需要真实付款。N3 只需要一条低成本验收：
 
 - 用画布已有 5–15 秒视频；
 - 生成一次 `video-bgm`，预计 ¥0.8；
-- 验证音乐时长接近目标；
+- 记录生成音乐的实际时长；即使它不精确等于目标，本地 loop/trim 后的视频也必须与源视频时长一致；
 - 本地合成免费；
-- 检查输出视频时长与源视频一致、音频存在、画面可播放。
+- 检查输出视频时长与源视频一致、音频存在、画面可播放、分辨率未被改变；
+- 检查 preflight 确实发生在付费前（可用手工构造一个不可解析 URL 验证它不产生任务）。
 
 未获用户明确批准前不要跑真实付款。
 
@@ -587,17 +687,20 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 
 ### N3 给视频配乐
 
-- [ ] 画布视频节点右键菜单能进入 `video-bgm` 流程。
-- [ ] 用户看到来源视频、目标时长和预计 ¥0.8。
-- [ ] 生成 body 是 ACE-Step exact duration，不带歌词/ABC/reference audio。
-- [ ] `parseMusicRequest` 之后 `play` 仍是 `video-bgm`（没有被兜底改写成 `song`）。
+- [ ] 画布视频节点 hover toolbar 能进入 `video-bgm` 流程；右键菜单入口也存在，并复用同一 action。
+- [ ] 用户看到来源视频、目标时长、免费预检说明和预计 ¥0.8。
+- [ ] 提交前宿主解析视频并 ffprobe；probe 失败、视频不存在、超过 300s、ffmpeg/ffprobe 缺失时都不会进入计费队列。
+- [ ] 生成时长由宿主实测时长决定，不信客户端声明；<5s 视频按 5s 生成并在合成时裁回真实长度。
+- [ ] 生成 body 是 ACE-Step `t2m` 并携带目标 `audio_duration`，不带歌词/ABC/reference audio；产出偏长/偏短由本地 trim/loop 对齐，不向用户承诺毫秒级生成等长。
+- [ ] `parseMusicRequest` 之后 `play` 仍是 `video-bgm`（没有被兜底改写成 `song`），`targetVideo` 仍在。
 - [ ] 任务在宿主重启后才完成时，结果卡仍有试听与两个合成按钮（`targetVideo` 随 pending 往返存活）。
+- [ ] 宿主重启且任务完成后，音乐历史里这条配乐仍保留 `targetVideo`，仍可继续免费合成。
 - [ ] 完成后可以试听，且必须显式点击才合成。
 - [ ] `mix` 输出保留原声并混入配乐；`replace` 输出替换原声。
 - [ ] 输出时长与源视频一致（允许 ffmpeg 容器层小误差，验收阈值 ≤0.2s）。
 - [ ] 输出分辨率与源视频一致（画面 `-c:v copy`，没有被 scale/pad 到 1280×720）。
-- [ ] 视频历史的 `resolution`/`aspectRatio` 与源视频一致。
-- [ ] 输出是一条新视频历史/新画布节点，不覆盖源视频，也不删源视频历史。
+- [ ] 视频历史的 `resolution/aspectRatio` 与源视频实测宽高一致。
+- [ ] 输出是一条新视频历史/原画布的新视频节点，不覆盖源视频，也不删源视频历史；目标画布不存在时不会落到别的画布。
 - [ ] 合成失败不会让音乐看起来丢失，也不会要求重新付费；错误里能看出是哪一步失败（工具缺失/探测/编码/发布）。
 
 ### 工程硬门槛
@@ -619,7 +722,7 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 5. **测试不能依赖真 ffmpeg。** 本机有 ffmpeg 是事实，但离线套件要用 seam/fake；真实 ffmpeg 可作为额外本机验证。
 6. **先写失败测试再实现。** 这个仓库已有大量 smoke harness，照现有风格写，不要新建另一套测试框架。
 7. **`parseMusicRequest` 是隐形开关。** 新字段没进白名单不会报错，只会在运行时缺失——这是本任务里最容易“写了但没生效”的一处。
-8. **画布右键菜单在 `src/client/canvas/context-menu.tsx`，不在 `CanvasWorkspace.tsx` 里。** 视频节点的按钮加在那里，动作实现在 `CanvasWorkspace.tsx` 的 `contextMenuActions`。
+8. **画布视频有两套入口，不要二选一漏掉。** hover toolbar 在 `src/client/canvas/node-body.tsx`，右键菜单在 `src/client/canvas/context-menu.tsx`；两边都必须经 `CanvasWorkspace` 汇到同一个 parent callback。
 9. **合成产物不要走 `buildStitchArgs` 或写死尺寸的 `publish`。** 画面必须保持源分辨率；元数据也必须说真话。
 
 ## 9. 完成定义汇报格式
