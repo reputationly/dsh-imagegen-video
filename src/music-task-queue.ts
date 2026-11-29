@@ -120,8 +120,8 @@ export class MusicTaskQueue {
     controller?.abort()
     this.controllers.delete(id)
     this.publish(task)
-    this.forgetPending(id)
     const remote = this.remoteOf.get(id)
+    this.forgetPending(id)
     if (remote === undefined) return wasQueued ? 'cancelled' : 'abandon-upstream-unsupported'
     void cancelRemoteMusic(remote.upstream, remote.remoteTaskId).then(result => {
       if (result !== 'stopped') {
@@ -199,6 +199,7 @@ export class MusicTaskQueue {
     const request = alternate ? alternateMusicRequest(previous.request) : { ...previous.request }
     if (request === undefined) return undefined
     delete request.resume
+    if (!alternate && previous.remoteTaskId !== undefined) request.resume = { taskId: previous.remoteTaskId, submittedAt: previous.createdAt }
     return this.submit(request)
   }
 
@@ -274,9 +275,11 @@ export class MusicTaskQueue {
   private summary(task: MusicTask): MusicTaskSummary {
     const audio = task.result?.audios?.[0]
     const entryId = task.result?.history?.[0]?.id
+    const request = { ...task.request }
+    delete request.referenceAudio
     return {
       id: task.id,
-      request: { ...task.request },
+      request,
       status: task.status,
       createdAt: task.createdAt,
       ...task.startedAt === undefined ? {} : { startedAt: task.startedAt },

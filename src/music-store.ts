@@ -119,8 +119,8 @@ export async function appendMusicHistory(
     }
     const entries = [entry, ...(await readIndex()).filter(row => row.id !== id)]
     const evicted = entries.splice(MUSIC_HISTORY_MAX)
-    for (const row of evicted) await removeEntryFiles(row)
     await writeIndex(entries)
+    for (const row of evicted) await removeEntryFiles(row)
     return entries
   })
 }
@@ -135,9 +135,9 @@ export async function removeMusicHistory(id: string): Promise<MusicHistoryEntry[
     const entries = await readIndex()
     const entry = entries.find(row => row.id === id)
     if (entry === undefined) return undefined
-    await removeEntryFiles(entry)
     const kept = entries.filter(row => row.id !== id)
     await writeIndex(kept)
+    await removeEntryFiles(entry)
     return kept
   })
 }
@@ -145,8 +145,8 @@ export async function removeMusicHistory(id: string): Promise<MusicHistoryEntry[
 export async function clearMusicHistory(): Promise<MusicHistoryEntry[]> {
   return mutate(async () => {
     const entries = await readIndex()
-    for (const entry of entries) await removeEntryFiles(entry)
     await writeIndex([])
+    for (const entry of entries) await removeEntryFiles(entry)
     return []
   })
 }
