@@ -7,6 +7,8 @@
  * timeout/cancellation, diagnostics, and byte limits.
  */
 
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import type { MusicGenerateRequest } from './protocol.ts'
 import { executionMusicDecision, musicTaskBody, type MusicRouteDecision } from './music-model-catalog.ts'
 import { bodyByteLength, networkErrorFields, recordDiagnostic } from './diagnostics-store.ts'
@@ -237,23 +239,87 @@ function audioMime(contentType: string | null, sourceUrl: string): string {
   return 'audio/mpeg'
 }
 
-async function downloadAudio(sourceUrl: string, upstream: MusicUpstreamConfig, request: MusicGenerateRequest, signal: AbortSignal): Promise<{ bytes: Buffer; mime: string; sourceUrl: string }> {
+
+function privateIp(value: string): boolean {
+  const ip = value.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  const kind = isIP(ip)
+  if (kind === 4) {
+    const parts = ip.split('.').map(Number)
+    const [a, b] = parts
+    return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b !== undefined && b >= 16 && b <= 31) || (a === 192 && b === 168) || a === 0
+  }
+  if (kind === 6) return ip === '::1' || ip === '::' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:')
+  return false
+}
+
+async function privateHost(hostname: string): Promise<boolean> {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host.endsWith('.localhost') || privateIp(host)) return true
+  if (isIP(host) !== 0) return false
+  try {
+    const rows = await lookup(host, { all: true, verbatim: true })
+    return rows.some(row => privateIp(row.address))
+  } catch {
+    return false
+  }
+}
+
+async function assertDownloadDestination(sourceUrl: string, upstream: MusicUpstreamConfig): Promise<void> {
   const source = new URL(sourceUrl)
+  if (source.protocol !== 'https:' && source.protocol !== 'http:') throw new MusicGenError('音频地址协议不安全', 'unsafe-result-url')
+  const apiPrivate = await privateHost(new URL(upstream.apiUrl).hostname)
+  if (!apiPrivate && await privateHost(source.hostname)) throw new MusicGenError('音频地址指向私有网络', 'unsafe-result-url')
+}
+
+async function fetchAudioResponse(sourceUrl: string, upstream: MusicUpstreamConfig, signal: AbortSignal): Promise<Response> {
   const api = new URL(upstream.apiUrl)
-  const headers: Record<string, string> = {}
-  if (source.origin === api.origin && upstream.apiKey.trim() !== '') headers.authorization = `Bearer ${upstream.apiKey}`
+  let current = sourceUrl
+  for (let redirects = 0; redirects <= 5; redirects += 1) {
+    await assertDownloadDestination(current, upstream)
+    const source = new URL(current)
+    const headers: Record<string, string> = {}
+    if (source.origin === api.origin && upstream.apiKey.trim() !== '') headers.authorization = `Bearer ${upstream.apiKey}`
+    const response = await fetch(current, { headers, signal, redirect: 'manual' })
+    if (response.status < 300 || response.status >= 400) return response
+    const location = response.headers.get('location')
+    if (location === null) return response
+    current = new URL(location, current).toString()
+  }
+  throw new MusicGenError('音频下载重定向过多', 'unsafe-result-url')
+}
+
+async function readCappedAudio(response: Response): Promise<Buffer> {
+  const length = Number(response.headers.get('content-length') ?? '0')
+  if (Number.isFinite(length) && length > MAX_MUSIC_BYTES) throw new MusicGenError('音频超过宿主大小上限', 'too-large')
+  if (response.body === null) return Buffer.alloc(0)
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value !== undefined) {
+      total += value.byteLength
+      if (total > MAX_MUSIC_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new MusicGenError('音频超过宿主大小上限', 'too-large')
+      }
+      chunks.push(Buffer.from(value))
+    }
+  }
+  return Buffer.concat(chunks)
+}
+
+async function downloadAudio(sourceUrl: string, upstream: MusicUpstreamConfig, request: MusicGenerateRequest, signal: AbortSignal): Promise<{ bytes: Buffer; mime: string; sourceUrl: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => { controller.abort() }, 120_000)
   const onAbort = (): void => { controller.abort() }
   if (signal.aborted) controller.abort()
   else signal.addEventListener('abort', onAbort, { once: true })
   try {
-    const response = await fetch(sourceUrl, { headers, signal: controller.signal })
+    const response = await fetchAudioResponse(sourceUrl, upstream, controller.signal)
     if (!response.ok) throw new MusicGenError(`下载音频失败（HTTP ${response.status}）`, `http-${response.status}`, response.status >= 500, response.status)
-    const length = Number(response.headers.get('content-length') ?? '0')
-    if (Number.isFinite(length) && length > MAX_MUSIC_BYTES) throw new MusicGenError('音频超过宿主大小上限', 'too-large')
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (bytes.byteLength > MAX_MUSIC_BYTES) throw new MusicGenError('音频超过宿主大小上限', 'too-large')
+    const bytes = await readCappedAudio(response)
     return { bytes, mime: audioMime(response.headers.get('content-type'), sourceUrl), sourceUrl }
   } catch (error) {
     if (error instanceof MusicGenError) {
@@ -301,11 +367,20 @@ export async function generateMusic(upstream: MusicUpstreamConfig, request: Musi
   let lastStatus = ''
   for (;;) {
     if (signal.aborted) throw new MusicGenError('已取消', 'cancelled')
-    const payload = await fetchJson(pollUrl, {
-      method: 'GET',
-      headers: upstream.apiKey.trim() === '' ? {} : { authorization: `Bearer ${upstream.apiKey}` },
-      signal,
-    }, 30_000, 'music-poll', upstream, { ...request, upstream: decision.model }, 'GET')
+    let payload: unknown
+    try {
+      payload = await fetchJson(pollUrl, {
+        method: 'GET',
+        headers: upstream.apiKey.trim() === '' ? {} : { authorization: `Bearer ${upstream.apiKey}` },
+        signal,
+      }, 30_000, 'music-poll', upstream, { ...request, upstream: decision.model }, 'GET')
+    } catch (error) {
+      if (error instanceof MusicGenError && error.retryable && Date.now() <= deadline) {
+        await sleep(POLL_INTERVAL_MS, signal)
+        continue
+      }
+      throw error
+    }
     const status = statusOf(payload)
     if (status !== '') lastStatus = status
     if (['succeeded', 'success', 'completed', 'done'].includes(status)) {
