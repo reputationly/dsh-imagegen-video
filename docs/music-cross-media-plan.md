@@ -754,12 +754,13 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 ### 10.2 与本文的偏差（都是有意为之）
 
 1. **目标时长取整数秒**：本文写 `max(5, ceil(实测×10)/10)`，实现是 `max(5, ceil(实测))`。理由：ACE-Step 的 `audio_duration` 只有整数证据（15/30），而本地 `atrim`/`-stream_loop` 本来就吸收余量，发小数没有收益、只有未知风险。
-2. **retry 也跑付费前预检**：本文只要求在 `submit` 前检查。重试是第二次付费，视频可能已经不在、ffmpeg 可能已卸载，所以 `MUSIC_API.retry` 走同一个 `prepareVideoScore`，失败直接返回错误码而不入队。
+2. **retry 也跑付费前预检，并且用重测后的 request**：本文只要求在 `submit` 前检查。重试是第二次付费，视频可能已经不在、ffmpeg 可能已卸载，所以 `MUSIC_API.retry` 走同一个 `prepareVideoScore`；失败直接返回错误码而不入队，成功则把重新测量过的 request 交给 `MusicTaskQueue.retry(id, alternate, prepared)`——不是只当闸门，否则重试会按上次的旧时长收费。
 3. **合成产物写 `canvas.canvasId`，不写 `nodeId`**：`claimableClips` 会按 `entry.canvas.nodeId` 精确认领，写进源节点 id 等于声明"这条新片属于源节点"。产物只记画布归属，并给 `prompt` 一个 `配乐合成 · …` 前缀，让"无 nodeId 时的四字段兜底"不易误配。
 4. **没有单独的「试听配乐」按钮**：结果区本来就有播放器（`<audio controls>`），再放一个只会重复。合成区块直接给两个合成按钮。
 5. **`MusicPanel` 内部保留一份 `bgmTarget`**：parent 的 `videoTarget` 仍是一次性语义（返回音乐页不会莫名停在 video-bgm），但表单在打开期间需要来源，所以 adopt 之后存在面板自己的 state 里，切到别的玩法才清空。`editTaskParams` 也会把它恢复，否则"修改参数重试"会因缺 target 被宿主拒绝。
 6. **测试落点**：N1 的客户端请求形状没有单独新建脚本，按本文允许的"等价 harness"写进 `smoke-panel-interactions.mjs`；`verify-script-entries` 认的是 package.json 里真实执行的命令，新增的只有 `smoke-bgm.mjs`。
 7. **`publish` 采用第二条路**：没有给 `ClipComposer.publish` 加参数，而是抽出 `publishVideoBytes()`，拼接与配乐共用；拼接的 16:9 / 1280×720 行为不变。
+8. **付费前检查的是"完整合成能力"，不是"能不能 probe"**：`prepareVideoScore` 先要求 `bgm.available()`（ffmpeg 与 ffprobe 都在）再 probe。只查 ffprobe 会出现"检查通过 → 收钱 → 出曲 → 合成时才报缺 ffmpeg"，正是本文 §4.3 第 3 条要避免的情况。M11 用"probe 成功但 `available()` 为 false"的假件盯着这一条。
 
 ### 10.3 验收结果
 

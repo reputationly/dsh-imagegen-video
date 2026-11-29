@@ -201,11 +201,20 @@ export class MusicTaskQueue {
     return read.corrupt === undefined ? { restored } : { restored, error: read.corrupt }
   }
 
-  retry(id: string, alternate = false): MusicTask | undefined {
+  /**
+   * Re-submit one finished task's request.
+   *
+   * `prepared` lets the caller hand in a request it has already re-validated
+   * against the world as it is now (the routes re-measure a video score before a
+   * second charge). Without it the previous request is reused verbatim, which is
+   * what a plain "try that again" wants.
+   */
+  retry(id: string, alternate = false, prepared?: MusicGenerateRequest): MusicTask | undefined {
     const previous = this.tasks.find(row => row.id === id)
     if (previous === undefined) return undefined
-    const request = alternate ? alternateMusicRequest(previous.request) : { ...previous.request }
-    if (request === undefined) return undefined
+    const base = prepared ?? (alternate ? alternateMusicRequest(previous.request) : { ...previous.request })
+    if (base === undefined) return undefined
+    const request = { ...base }
     delete request.resume
     return this.submit(request)
   }

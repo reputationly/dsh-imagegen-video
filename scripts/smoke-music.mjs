@@ -545,8 +545,8 @@ await check('M11 a video score is measured before it is queued, and refuses for 
       defaultChannelId: 'default',
     }
     const runtime = new host.ImageGenerationRuntime(() => channelView)
-    const probeWith = probe => ({
-      available: () => true,
+    const probeWith = (probe, available = true) => ({
+      available: () => available,
       describe: () => 'fake ffprobe',
       probe: async url => {
         if (url.includes('missing')) throw new host.ClipBgmError('video-unresolvable', '这条视频的本地文件已不在')
@@ -601,6 +601,17 @@ await check('M11 a video score is measured before it is queued, and refuses for 
     }), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: video })
     assert.equal(noTools.code, 'bgm-tools-missing', 'a host without ffmpeg refuses before charging')
 
+    // ffprobe present, ffmpeg absent: `probe()` would happily answer, so only a
+    // complete-capability gate can refuse this BEFORE the charge. Without it the
+    // user pays, the score renders, and the mix fails later.
+    const ffprobeOnly = await postRoute(host.makeRoutes({
+      settings: { describe: () => [], mutate: async () => {}, writable: true },
+      resolveChannels: () => channelView,
+      runtime,
+      bgm: probeWith(h264, false),
+    }), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: video })
+    assert.equal(ffprobeOnly.code, 'bgm-tools-missing', 'ffprobe alone is not enough: mixing needs ffmpeg too')
+
     const noTarget = await postRoute(routesFor(h264), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x' })
     assert.equal(noTarget.code, 'invalid-request')
 
@@ -614,6 +625,14 @@ await check('M11 a video score is measured before it is queued, and refuses for 
     const retry = await postRoute(routesFor({ ...h264, codecName: 'vp9', formatName: 'matroska,webm' }), MUSIC_RETRY, { id: ok.task.id })
     assert.equal(retry.code, 'bgm-unsupported-video', 'retry refuses a clip that is no longer mixable')
     assert.equal(upstream.state.submits.length, 1, 'the refused retry never reached the engine')
+
+    // A retry re-measures instead of reusing the stale target: the clip may have
+    // been re-cut since the first attempt.
+    const remeasured = await postRoute(routesFor({ ...h264, durationSeconds: 8.4 }), MUSIC_RETRY, { id: ok.task.id })
+    assert.equal(remeasured.ok, true, JSON.stringify(remeasured))
+    assert.equal(remeasured.task.request.play, 'video-bgm')
+    assert.equal(remeasured.task.request.durationSeconds, 9, 'retry scores the re-measured length (8.4s -> 9s)')
+    assert.equal(remeasured.task.request.targetVideo.durationSeconds, 8.4, 'and records what the file really is')
   } finally {
     await upstream.close()
     await host.clearMusicHistory()

@@ -1086,6 +1086,13 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     if (request.play !== 'video-bgm') return { ok: true, request }
     const target = request.targetVideo
     if (target === undefined) return { ok: false, code: 'invalid-request', message: '请先在画布上选择一个视频节点，再从它的「配乐」进入' }
+    // Both tools, not just the one `probe()` happens to use. A machine with
+    // ffprobe but no ffmpeg would otherwise pass this gate, take the money, render
+    // the score, and only fail at mix time — the exact outcome this check exists
+    // to prevent. `probe()` alone can never answer this: it only needs ffprobe.
+    if (!bgm.available()) {
+      return { ok: false, code: 'bgm-tools-missing', message: `配乐合成需要 ffmpeg 与 ffprobe；${bgm.describe()}` }
+    }
     try {
       const source = await bgm.probe(target.url)
       const plan = planVideoBgm(source.probe)
@@ -3166,11 +3173,16 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         // same free preflight as the first attempt: the clip may have been
         // deleted, or ffmpeg uninstalled, since then.
         const previous = typeof body?.id === 'string' ? deps.runtime?.musicQueue.get(body.id) : undefined
+        let prepared: MusicGenerateRequest | undefined
         if (previous !== undefined && previous.request.play === 'video-bgm') {
           const ready = await prepareVideoScore(previous.request)
           if (ready.ok !== true) { writeJson(res, 200, { ok: false, code: ready.code, message: ready.message }); return }
+          // Not just a gate: the re-measured request is what gets submitted, so a
+          // clip that changed length since the first attempt is scored to its real
+          // length instead of the stale one.
+          prepared = ready.request
         }
-        const task = typeof body?.id === 'string' ? deps.runtime?.musicQueue.retry(body.id, body?.alternate === true) : undefined
+        const task = typeof body?.id === 'string' ? deps.runtime?.musicQueue.retry(body.id, body?.alternate === true, prepared) : undefined
         if (task === undefined) { writeJson(res, 200, { ok: false, code: body?.alternate === true ? 'no-alternate' : 'not-found', message: body?.alternate === true ? '这个任务没有可保证意图不变的备用方案' : 'task not found' }); return }
         writeJson(res, 200, { ok: true, task })
       },
