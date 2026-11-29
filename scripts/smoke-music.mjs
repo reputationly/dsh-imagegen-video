@@ -35,6 +35,10 @@ function startUpstream() {
     if (req.method === 'GET' && url.pathname === '/v1/videos/music-task-1') {
       state.polls.push({ authorization: req.headers.authorization })
       res.writeHead(200, { 'content-type': 'application/json' })
+      if (state.terminalFailure) {
+        res.end(JSON.stringify({ id: 'music-task-1', status: 'failed', error: 'upstream synthesis failed' }))
+        return
+      }
       res.end(JSON.stringify({
         id: 'music-task-1',
         status: 'succeeded',
@@ -257,6 +261,30 @@ await check('M5c retry only uses the backup plan when explicitly requested', asy
   assert.equal(attempts[0].upstream, undefined, 'the first attempt uses ordinary intent routing')
   assert.equal(attempts[1].upstream, 'ace-step', 'the explicit backup is not re-routed back to the failed engine')
   queue.dispose()
+})
+
+await check('M5d retry after an upstream terminal failure pays for a fresh render instead of polling it', async () => {
+  const upstream = await startUpstream()
+  upstream.state.terminalFailure = true
+  try {
+    const channel = { apiUrl: upstream.base, apiKey: 'sk-music', channelName: 'MusicSmoke' }
+    const queue = new host.MusicTaskQueue(request => host.generateMusic(channel, request, new AbortController().signal), 1, {
+      readPending: async () => ({ tasks: [] }),
+      writePending: async () => {},
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    const first = queue.submit({ play: 'song', tier: 'standard', prompt: 'lofi', lyrics: '[Verse]\nla' })
+    await new Promise(resolve => setTimeout(resolve, 60))
+    const retried = queue.retry(first.id, false)
+    assert.notEqual(retried, undefined)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(upstream.state.submits.length, 2, 'terminal upstream failure cannot be recovered by polling, so retry must submit a fresh render')
+    assert.equal(upstream.state.polls.length, 2)
+    queue.dispose()
+  } finally {
+    await upstream.close()
+  }
 })
 
 await check('M6 the music file route answers byte ranges so audio can seek', async () => {

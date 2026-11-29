@@ -1078,6 +1078,7 @@ export interface MusicTask {
   startedAt?: number
   finishedAt?: number
   error?: string
+  errorCode?: string
   result?: MusicGenerateResult
   remoteTaskId?: string
   resumedAt?: number

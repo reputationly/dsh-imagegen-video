@@ -199,7 +199,9 @@ export class MusicTaskQueue {
     const request = alternate ? alternateMusicRequest(previous.request) : { ...previous.request }
     if (request === undefined) return undefined
     delete request.resume
-    if (!alternate && previous.remoteTaskId !== undefined) request.resume = { taskId: previous.remoteTaskId, submittedAt: previous.createdAt }
+    if (!alternate && previous.remoteTaskId !== undefined && previous.errorCode !== 'upstream-failed' && previous.errorCode !== 'missing-result-url') {
+      request.resume = { taskId: previous.remoteTaskId, submittedAt: previous.createdAt }
+    }
     return this.submit(request)
   }
 
@@ -236,6 +238,8 @@ export class MusicTaskQueue {
       if (this.tasks.find(row => row.id === task.id)?.status !== 'cancelled') {
         task.status = 'failed'
         task.error = error instanceof Error ? error.message : String(error)
+        const code = error instanceof Error && 'code' in error ? (error as { code?: unknown }).code : undefined
+        if (typeof code === 'string') task.errorCode = code
         task.finishedAt = Date.now()
         this.publish(task)
         this.forgetPending(task.id)
