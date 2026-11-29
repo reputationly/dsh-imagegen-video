@@ -782,3 +782,4 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 2. **`mode: 'compose'` 的显示债务**：合成产物在视频历史与画布徽标里显示「拼接合成」（§3 第 11 条）。
 3. **300 秒边界**：拒绝阈值按 ffprobe 实测，`>300` 才拒；正好 300s 的视频会生成 300s 配乐，ACE-Step 侧是否有隐性上限未验证。
 4. **未做自由配对**：合成只能对"这条配乐当初为哪段视频写的"生效（§3 第 10 条），这是范围决定。
+5. **两处已识别、未做的硬化**：①「目标画布已被删除」只有实现和提示，没有测试打到那条分支（`CanvasWorkspace` 的 `projects` 判空 + `canvas.importTargetMissing`）；②画布上由竖屏片段生成的视频节点沿用的是横屏节点外形（`addClipNode` 的固定 footprint），节点框与画面比例不一致，属于观感问题而非功能缺失。
