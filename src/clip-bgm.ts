@@ -426,8 +426,14 @@ export function createClipBgmMixer(options: ClipBgmMixerOptions = {}): ClipBgmMi
     try {
       return await runProcess(command, args, { timeoutMs })
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // Only "it would not start" means the install is gone. A timeout or an abort
+      // is a real run that did not finish: reporting that as "ffmpeg is missing"
+      // would send the user to reinstall a working tool, and evicting the cached
+      // path would make the next attempt re-discover it for no reason.
+      if (!isMissingToolFailure(message)) throw error
       dropTools()
-      throw new ClipBgmError('bgm-tools-missing', `媒体工具无法启动（${path.basename(command)}）：${error instanceof Error ? error.message : String(error)}`)
+      throw new ClipBgmError('bgm-tools-missing', `媒体工具无法启动（${path.basename(command)}）：${message}`)
     }
   }
   const requireTools = (): Required<ToolPair> => {
@@ -526,6 +532,17 @@ export function createClipBgmMixer(options: ClipBgmMixerOptions = {}): ClipBgmMi
       }
     },
   }
+}
+
+/**
+ * Whether a failed child process means "this tool is not installed".
+ *
+ * `runProcess` rejects on three things: a spawn failure (`could not start`), the
+ * wall-clock timeout, and an abort. Only the first is a missing install — the
+ * other two are real runs that the caller has to see as such.
+ */
+export function isMissingToolFailure(message: string): boolean {
+  return /could not start/i.test(message)
 }
 
 /**

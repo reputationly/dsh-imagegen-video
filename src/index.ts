@@ -378,6 +378,7 @@ export {
   parseProbeJson,
   planVideoBgm,
   ClipBgmError,
+  isMissingToolFailure,
   VIDEO_BGM_MAX_SECONDS,
   VIDEO_BGM_MIN_SECONDS,
   BGM_ORIGINAL_VOLUME,

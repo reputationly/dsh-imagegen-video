@@ -319,6 +319,13 @@ await check('B13 a tool installed after start is picked up, and a dead path heal
   const failure = await broken.probe(clip.videos[0].url).then(() => undefined, error => error)
   assert.equal(failure?.code, 'bgm-tools-missing', 'a binary that will not start is a tool problem')
   await host.removeVideoHistory(clip.id)
+
+  // Only a spawn failure counts as "not installed". A timeout or an abort is a
+  // run that did not finish, and must not send the user off to reinstall a tool
+  // that is right there.
+  assert.equal(host.isMissingToolFailure('ffprobe could not start: spawn ENOENT'), true)
+  assert.equal(host.isMissingToolFailure('ffmpeg timed out after 600000ms'), false, 'a timeout is not a missing install')
+  assert.equal(host.isMissingToolFailure('ffmpeg was cancelled'), false, 'an abort is not a missing install')
 })
 
 rmSync(dataRoot, { recursive: true, force: true })
