@@ -24,6 +24,7 @@ import { appendHistory, clearHistory, listHistory, readHistoryImage, removeHisto
 import { clearVideoHistory, drainVideoPosters, listVideoHistory, readVideoFile, removeVideoHistory } from './video-store.ts'
 import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory } from './music-store.ts'
 import { routeMusic, validateMusicIntent } from './music-model-catalog.ts'
+import { ClipBgmError, createClipBgmMixer, measuredTarget, planVideoBgm, type ClipBgmMixer } from './clip-bgm.ts'
 import { appendGallery, appendGalleryVideo, clearGallery, listGallery, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryVideo, removeGallery, restoreGallery, updateGalleryTags } from './gallery-store.ts'
 import { listModels, readModel, saveModel } from './model-store.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
@@ -37,7 +38,7 @@ import { clearDiagnostics, listDiagnostics } from './diagnostics-store.ts'
 import { allSignals, clearSignals, listSignals, promptBucketOf, recordSignal } from './signal-store.ts'
 import { buildReport, DEFAULT_WINDOW_DAYS } from './signal-report.ts'
 import { extractProductLink } from './link-extract.ts'
-import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, MUSIC_API, AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, LISTING_COPY_API, PROMPT_ENHANCE_API, SETTINGS_API, SIGNALS_API, STAGE_ASSETS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, USAGE_API, VIDEO_API, isTemplateSourceId, type CanvasAssetRef, type CanvasDocument, type VideoDirectorPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type ListingCopyRequest, type PptRunRequest, type PptRuntimeStatus, type GeneratedImage, type GenerateRequest, type HistoryEntry, type HistoryEntryInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type CanvasVideoTaskMeta, type VideoGenerateRequest, type VideoHistoryEntry, type MusicGenerateRequest, type MusicHistoryEntry } from './protocol.ts'
+import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, MUSIC_API, AGENT_IMAGE_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DEFAULT_TEMPLATE_SOURCE_ID, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, IMAGEGEN_SETTINGS_NAMESPACE, LISTING_COPY_API, PROMPT_ENHANCE_API, SETTINGS_API, SIGNALS_API, STAGE_ASSETS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, USAGE_API, VIDEO_API, isTemplateSourceId, type CanvasAssetRef, type CanvasDocument, type VideoDirectorPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type ListingCopyRequest, type PptRunRequest, type PptRuntimeStatus, type GeneratedImage, type GenerateRequest, type HistoryEntry, type HistoryEntryInput, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type CanvasVideoTaskMeta, type VideoGenerateRequest, type VideoHistoryEntry, type MusicGenerateRequest, type MusicHistoryEntry, type MusicVideoTarget } from './protocol.ts'
 import { buildCanvasBundle, CANVAS_BUNDLE_API, MAX_CANVAS_BUNDLE_BYTES, parseCanvasBundle } from './canvas-bundle.ts'
 import { probeCodeRender } from './code-render-runtime.ts'
 import { makeOutfitRoutes } from './outfit-reference-routes.ts'
@@ -254,6 +255,13 @@ export interface ImageGenRoutesDeps {
     clear: () => Promise<MusicHistoryEntry[]>
     readFile: (file: string) => Promise<{ path: string; size: number; mime: string } | undefined>
   }
+  /**
+   * Local media seam for video scores (probe today, mix in the same seam).
+   *
+   * Optional so a host/test can inject a fake and keep the suite offline: the
+   * default resolves the machine's own ffmpeg/ffprobe lazily.
+   */
+  bgm?: ClipBgmMixer
   /**
    * 网关媒体目录（插件视角的快照与刷新）。
    *
@@ -869,6 +877,38 @@ function musicAssetName(entry: MusicHistoryEntry, audio: MusicHistoryEntry['audi
   return `${title}${suffix}`
 }
 
+/**
+ * Whitelist one `MusicVideoTarget` out of a request body.
+ *
+ * Built field by field rather than spread from the body: this object travels
+ * into history and pending JSON, and it carries a URL the host will later open
+ * as a local file. Only the known keys survive, and the free-text field is
+ * capped so one request cannot bloat the index.
+ */
+function parseMusicTarget(value: unknown): MusicVideoTarget | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const row = value as Record<string, unknown>
+  const url = typeof row.url === 'string' ? row.url.trim() : ''
+  if (url === '' || url.length > 2000) return undefined
+  const number = (input: unknown): number | undefined => {
+    const parsed = typeof input === 'number' ? input : typeof input === 'string' ? Number(input) : Number.NaN
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  }
+  const text = (input: unknown, max: number): string | undefined => {
+    if (typeof input !== 'string') return undefined
+    const trimmed = input.trim()
+    return trimmed === '' ? undefined : trimmed.slice(0, max)
+  }
+  return {
+    url,
+    ...text(row.mime, 80) === undefined ? {} : { mime: text(row.mime, 80) },
+    ...number(row.durationSeconds) === undefined ? {} : { durationSeconds: number(row.durationSeconds) },
+    ...text(row.title, 160) === undefined ? {} : { title: text(row.title, 160) },
+    ...text(row.nodeId, 120) === undefined ? {} : { nodeId: text(row.nodeId, 120) },
+    ...text(row.canvasId, 120) === undefined ? {} : { canvasId: text(row.canvasId, 120) },
+  }
+}
+
 /** Parse the durable image reference carried by an Agent tool-result view. */function agentImageRefFrom(rawUrl: string | undefined): ImageAttachmentRef | undefined {
   if (rawUrl === undefined) return undefined
   let url: URL
@@ -1029,6 +1069,43 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     clear: clearVideoHistory,
     readFile: readVideoFile,
   }
+  const bgm: ClipBgmMixer = deps.bgm ?? createClipBgmMixer()
+
+  /**
+   * Measure one video score's source clip and rewrite the request from it.
+   *
+   * Called before a task is queued (first submit AND retry), so every refusal
+   * here is free: the clip is gone, its codec cannot be copied, it is longer than
+   * the product allows, or the local media tools are missing. Non-video plays pass
+   * through untouched.
+   */
+  const prepareVideoScore = async (request: MusicGenerateRequest): Promise<
+    { ok: true; request: MusicGenerateRequest } | { ok: false; code: string; message: string }
+  > => {
+    if (request.play !== 'video-bgm') return { ok: true, request }
+    const target = request.targetVideo
+    if (target === undefined) return { ok: false, code: 'invalid-request', message: '请先在画布上选择一个视频节点，再从它的「配乐」进入' }
+    try {
+      const source = await bgm.probe(target.url)
+      const plan = planVideoBgm(source.probe)
+      if (plan.ok !== true) return { ok: false, code: plan.code, message: plan.message }
+      return {
+        ok: true,
+        request: {
+          ...request,
+          // `durationSeconds` is the generation target (whole seconds, rounded
+          // up); `targetVideo.durationSeconds` is what the file really is, and
+          // the mix trims to it.
+          durationSeconds: plan.durationSeconds,
+          durationMode: 'exact',
+          targetVideo: measuredTarget(target, source.probe),
+        },
+      }
+    } catch (error) {
+      if (error instanceof ClipBgmError) return { ok: false, code: error.code, message: error.message }
+      return { ok: false, code: 'bgm-probe-failed', message: messageOf(error) }
+    }
+  }
   const music: NonNullable<ImageGenRoutesDeps['music']> = deps.music ?? {
     list: listMusicHistory,
     remove: removeMusicHistory,
@@ -1085,7 +1162,10 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
   const parseMusicRequest = (body: Record<string, unknown>): MusicGenerateRequest | undefined => {
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
     if (prompt === '') return undefined
-    const play = body.play === 'instrumental' || body.play === 'cover' || body.play === 'score' ? body.play : 'song'
+    // Anything unrecognised falls back to 写歌. That is exactly why `video-bgm`
+    // must be listed here: without it a score request would be submitted as a
+    // song — charged, rendered, and wrong.
+    const play = body.play === 'instrumental' || body.play === 'cover' || body.play === 'score' || body.play === 'video-bgm' ? body.play : 'song'
     const tier = body.tier === 'master' ? 'master' : 'standard'
     const numberField = (value: unknown): number | undefined => {
       if (typeof value === 'number' && Number.isFinite(value)) return value
@@ -1112,6 +1192,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       // Provenance for the version chain. Validated by the store, not here: an
       // id that no longer exists (evicted by the 30-entry cap) is not an error.
       ...typeof body.sourceEntryId === 'string' && body.sourceEntryId.trim() !== '' ? { sourceEntryId: body.sourceEntryId.trim().slice(0, 120) } : {},
+      ...parseMusicTarget(body.targetVideo) === undefined ? {} : { targetVideo: parseMusicTarget(body.targetVideo) },
     }
   }
 
@@ -3017,6 +3098,13 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       },
     },
     // ------------------------------------------------------------- music tasks
+    /**
+     * Check a video score's source clip BEFORE anything is queued or charged.
+     *
+     * Two things cannot be trusted here: the client's declared duration (it is a
+     * UI hint) and the client's claim that the clip is usable at all. ffprobe on
+     * this machine answers both, and the answer rewrites the request.
+     */
     {
       kind: 'exact', path: MUSIC_API.submit,
       handler: async (req, res) => {
@@ -3029,8 +3117,13 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (channelViewOf().channels.length === 0) { writeJson(res, 200, { ok: false, code: 'no-channels', message: '当前账号没有可用的音乐渠道：请确认已登录，且账号有音乐模型权限' }); return }
         const runtime = deps.runtime
         if (runtime === undefined) { writeJson(res, 200, { ok: false, code: 'music-unavailable', message: '当前宿主未挂载生成运行时' }); return }
-        const decision = routeMusic(parsed)
-        writeJson(res, 200, { ok: true, task: runtime.musicQueue.submit({ ...parsed, priceCny: decision.priceCny }) })
+        // Everything that can refuse a video score happens here, before a task
+        // exists: no queue row, no charge, and the user gets a reason instead of
+        // a paid render that cannot be used.
+        const ready = await prepareVideoScore(parsed)
+        if (ready.ok !== true) { writeJson(res, 200, { ok: false, code: ready.code, message: ready.message }); return }
+        const decision = routeMusic(ready.request)
+        writeJson(res, 200, { ok: true, task: runtime.musicQueue.submit({ ...ready.request, priceCny: decision.priceCny }) })
       },
     },
     {
@@ -3068,6 +3161,14 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
       handler: async (req, res) => {
         if (!guard(req, res, 'POST')) return
         const body = await readJsonBody(req)
+        // A retry of a video score is a second charge, so it goes through the
+        // same free preflight as the first attempt: the clip may have been
+        // deleted, or ffmpeg uninstalled, since then.
+        const previous = typeof body?.id === 'string' ? deps.runtime?.musicQueue.get(body.id) : undefined
+        if (previous !== undefined && previous.request.play === 'video-bgm') {
+          const ready = await prepareVideoScore(previous.request)
+          if (ready.ok !== true) { writeJson(res, 200, { ok: false, code: ready.code, message: ready.message }); return }
+        }
         const task = typeof body?.id === 'string' ? deps.runtime?.musicQueue.retry(body.id, body?.alternate === true) : undefined
         if (task === undefined) { writeJson(res, 200, { ok: false, code: body?.alternate === true ? 'no-alternate' : 'not-found', message: body?.alternate === true ? '这个任务没有可保证意图不变的备用方案' : 'task not found' }); return }
         writeJson(res, 200, { ok: true, task })

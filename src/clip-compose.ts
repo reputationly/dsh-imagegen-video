@@ -339,6 +339,21 @@ function videoFileFrom(rawUrl: string): { file: string; read: ClipSource['read']
   return undefined
 }
 
+/**
+ * Resolve a served clip URL to the local file its store owns.
+ *
+ * The two stores are the video history and the gallery; see {@link CLIP_SOURCES}.
+ * A URL that is not one of ours, or whose bytes are gone, resolves to undefined
+ * and the caller must fail the run rather than guess a path. Shared with
+ * `clip-bgm.ts` so both local pipelines agree on what "a clip URL" means.
+ */
+export async function resolveServedClip(url: string): Promise<string | undefined> {
+  const found = videoFileFrom(url)
+  if (found === undefined) return undefined
+  const stored = await found.read(found.file)
+  return stored?.path
+}
+
 // ---------------------------------------------------------------- composer
 
 /** Defensive entry id, only used when a caller passes none. */
@@ -382,12 +397,7 @@ export function createClipComposer(): ClipComposer {
      * on disk (evicted history entry, foreign URL) resolves to undefined, and
      * the caller must fail the run rather than drop the segment.
      */
-    resolve: async (url: string): Promise<string | undefined> => {
-      const found = videoFileFrom(url)
-      if (found === undefined) return undefined
-      const stored = await found.read(found.file)
-      return stored?.path
-    },
+    resolve: async (url: string): Promise<string | undefined> => await resolveServedClip(url),
 
     stitch: async (input): Promise<ClipStitchResult> => {
       const { ffmpeg, ffprobe } = requireTools()

@@ -34,7 +34,7 @@ import { GatewayStatus, gatewayCopyKey } from './gateway-status.tsx'
 import { SignalsButton, SignalsPanel } from './SignalsPanel.tsx'
 import { GenerationLoading } from './GenerationLoading.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
-import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, ProductSetDraft, ProductSetSlot, VideoHistoryEntry, VideoTaskSummary } from '../protocol.ts'
+import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, ProductSetDraft, ProductSetSlot, VideoHistoryEntry, VideoTaskSummary, MusicVideoTarget } from '../protocol.ts'
 import { AGENT_IMAGE_API } from '../protocol.ts'
 import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-scope.ts'
 import { imageModelOptions, videoModelOptions } from './settings-scope.ts'
@@ -1063,6 +1063,13 @@ export function ImageGenPanel(props: {
   const [tab, setTab] = useState<PanelTab>('text')
   const [workspace, setWorkspace] = useState<PanelWorkspace>('normal')
   const [canvasImportRequest, setCanvasImportRequest] = useState<CanvasImportRequest | undefined>()
+  /**
+   * The clip a 「配乐」 click is about, handed to the music workspace once.
+   *
+   * One-shot on purpose, like `openCanvasId`: leaving it set would put the music
+   * panel back into video-bgm every time the user returns to it.
+   */
+  const [musicVideoTarget, setMusicVideoTarget] = useState<MusicVideoTarget | undefined>()
   /** Switch to a normal-generation tab, leaving any task workspace. */
   const openTab = (next: PanelTab): void => {
     setWorkspace('normal')
@@ -1082,6 +1089,11 @@ export function ImageGenPanel(props: {
   const addMusicToCanvas = useCallback((entryId: string): void => {
     setCanvasImportRequest({ source: 'music', entryId })
     setWorkspace('canvas')
+  }, [])
+  /** 「配乐」 from a canvas clip: carry the source into the music workspace. */
+  const openVideoBgm = useCallback((target: MusicVideoTarget): void => {
+    setMusicVideoTarget(target)
+    setWorkspace('music')
   }, [])
   const [prompt, setPrompt] = useState('')
   const [size, setSize] = useState<string>('auto')
@@ -4290,6 +4302,7 @@ export function ImageGenPanel(props: {
                   .then(entries => setVideoHistory(entries))
                   .catch(() => { /* the next stitch tries again */ })
               }}
+              onVideoBgmRequest={openVideoBgm}
               onOpenSettings={() => { openSettings() }}
             />
           ) : null}
@@ -4330,7 +4343,13 @@ export function ImageGenPanel(props: {
 
           {/* ------------------------------------------------------ music studio */}
           {workspace === 'music' ? (
-            <MusicPanel api={api} active={active && workspace === 'music'} onAddToCanvas={addMusicToCanvas} />
+            <MusicPanel
+              api={api}
+              active={active && workspace === 'music'}
+              onAddToCanvas={addMusicToCanvas}
+              videoTarget={musicVideoTarget}
+              onVideoTargetHandled={() => { setMusicVideoTarget(undefined) }}
+            />
           ) : null}
 
           {/* -------------------------------------------------- video studio */}

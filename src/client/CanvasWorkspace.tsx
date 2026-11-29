@@ -12,7 +12,7 @@ import {
   GitBranch, Keyboard, Layers, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Palette, Pencil, Plus, Redo2, Scissors, SendHorizonal, Share2, Sparkles, Star,
   Shrink, SquareDashedMousePointer, Trash2, Type, Undo2, Upload, Video, Wand2, Wallpaper,
 } from 'lucide-react'
-import type { CanvasAnnotation, CanvasAssetRef, CanvasConnection, CanvasPromptSetItem, CanvasConnectionRole, CanvasDocument, CanvasProposal, CanvasFileKind, CanvasLayerInfo, CanvasLayerPlanItem, CanvasNode, CanvasRect, CanvasStoryboard, CanvasStoryboardSource, CanvasVideoRef, CanvasSkillConfigApplyResult, CanvasSkillConfigField, CanvasSkillConfigSaveResult, CanvasSkillConfigStep, CanvasSkillConfigView, CanvasSkillDescriptor, CanvasSkillLibrary, CanvasSkillOutput, CanvasSkillRunRequest, CanvasSkillTask, CanvasSketchStroke, CanvasPoseStage, CanvasPoseRig, GenerateRequest, GenerationTask, HistoryEntry, VideoGenerateRequest, VideoHistoryEntry, VideoTaskSummary, VideoMode, VideoResolution } from '../protocol.ts'
+import type { CanvasAnnotation, CanvasAssetRef, CanvasConnection, CanvasPromptSetItem, CanvasConnectionRole, CanvasDocument, CanvasProposal, CanvasFileKind, CanvasLayerInfo, CanvasLayerPlanItem, CanvasNode, CanvasRect, CanvasStoryboard, CanvasStoryboardSource, CanvasVideoRef, CanvasSkillConfigApplyResult, CanvasSkillConfigField, CanvasSkillConfigSaveResult, CanvasSkillConfigStep, CanvasSkillConfigView, CanvasSkillDescriptor, CanvasSkillLibrary, CanvasSkillOutput, CanvasSkillRunRequest, CanvasSkillTask, CanvasSketchStroke, CanvasPoseStage, CanvasPoseRig, GenerateRequest, GenerationTask, HistoryEntry, VideoGenerateRequest, VideoHistoryEntry, VideoTaskSummary, VideoMode, VideoResolution, MusicVideoTarget } from '../protocol.ts'
 import type { CanvasBundleUnresolved } from '../canvas-bundle.ts'
 import { describeVideoModel, durationsOf, VIDEO_RESOLUTIONS } from '../video-model-catalog.ts'
 // The stitch order is a SHARED rule: the host builds its ffmpeg concat list with
@@ -344,6 +344,13 @@ interface CanvasWorkspaceProps {
    * only — a polish/describe run must not trigger a history refetch.
    */
   onClipStored?: () => void
+  /**
+   * 从一段成片发起「给视频配乐」。
+   *
+   * Canvas 只负责把来源交出去（URL/时长提示/所属画布），真正切工作台、进入
+   * video-bgm 表单由 parent 决定：画布不该知道音乐面板怎么开。
+   */
+  onVideoBgmRequest?: (target: MusicVideoTarget) => void
   onOpenSettings?: (kind?: 'generation' | 'enhancement') => void
 }
 
@@ -767,7 +774,7 @@ async function loadStagePano(url: string | null): Promise<HTMLImageElement | nul
 const DROP_IMAGE_MAX_COUNT = 20
 
 export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element {
-  const { api, workspaceRoot, pickDirectory, modelGroups, defaultChannelId, connected, connectedChannelIds, promptReady = connected, history, gallery, tasks, videoGroups, videoTasks, videoHistory, importRequest, onImportRequestHandled, openCanvasId, onOpenCanvasHandled, onClipStored, onOpenSettings, active } = props
+  const { api, workspaceRoot, pickDirectory, modelGroups, defaultChannelId, connected, connectedChannelIds, promptReady = connected, history, gallery, tasks, videoGroups, videoTasks, videoHistory, importRequest, onImportRequestHandled, openCanvasId, onOpenCanvasHandled, onClipStored, onVideoBgmRequest, onOpenSettings, active } = props
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [document, setDocument] = useState<CanvasDocument | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
@@ -3491,6 +3498,26 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       setNotice(tt('canvas.videoFavorited'))
     }).catch(() => { setError(tt('canvas.videoFavoriteFailed')) })
   }, [api, withNodeBusy])
+
+  /**
+   * Hand one finished clip to the music workspace as a score target.
+   *
+   * Every value comes off the node itself — no request is made here. The duration
+   * is only the label the form shows; the host measures the file with ffprobe
+   * before anything is charged.
+   */
+  const requestVideoBgm = useCallback((node: CanvasNode): void => {
+    const clip = videoOf(node)
+    if (clip === undefined || clip.url === '') return
+    onVideoBgmRequest?.({
+      url: clip.url,
+      ...clip.mime === undefined || clip.mime === '' ? {} : { mime: clip.mime },
+      ...clip.duration === undefined ? {} : { durationSeconds: clip.duration },
+      ...node.title.trim() === '' ? {} : { title: node.title },
+      nodeId: node.id,
+      ...document === null || document.id === '' ? {} : { canvasId: document.id },
+    })
+  }, [document, onVideoBgmRequest])
 
   /**
    * Grab the clip's current frame as a new image node.
@@ -6921,7 +6948,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     openImageNode, openFileNode, openSkillMenu, openNodeAddMenu, scheduleNodeAddMenuClose,
     handleConnectStart, handleResizeStart, beginAnnotationDrag, moveAnnotationDrag, endAnnotationDrag,
     toggleAnnotate, removeNodeBackground, splitLayers, retryGeneration, retryVideoGeneration,
-    grabVideoFrame, continueFromClip, favoriteVideoNode, runStoryboard, submitShot,
+    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, runStoryboard, submitShot,
     startStoryboardStitch, openStoryboardWriteback, clearBrokenVideo, patchSketchStrokes, patchSketchAsset, patchStageRig,
     openStage: (nodeId: string) => { setStageNodeId(nodeId) },
     reportError: (message: string) => { setError(message) },
@@ -6931,7 +6958,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     openImageNode, openFileNode, openSkillMenu, openNodeAddMenu, scheduleNodeAddMenuClose,
     handleConnectStart, handleResizeStart, beginAnnotationDrag, moveAnnotationDrag, endAnnotationDrag,
     toggleAnnotate, removeNodeBackground, splitLayers, retryGeneration, retryVideoGeneration,
-    grabVideoFrame, continueFromClip, favoriteVideoNode, runStoryboard, submitShot,
+    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, runStoryboard, submitShot,
     startStoryboardStitch, openStoryboardWriteback, clearBrokenVideo, patchSketchStrokes, patchSketchAsset, patchStageRig, mutate])
 
   const renderNodeBody = (node: CanvasNode): React.JSX.Element =>
@@ -7201,7 +7228,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     setContextMenu, setCreateMenu, setFileTargetNodeId, setPickerOpen, setSelectedConnectionId,
     setVideoPreviewNodeId, setPosterTarget, setCastTarget, setPolishNode, setNotice,
     openImageNode, openFileNode, openSkillMenu,
-    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip,
+    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip, requestVideoBgm,
     duplicateNode, deleteNode, patchNode, placeNewNode, pasteClipboard, fitView, mutate,
     setConnectionRole, createGroup, renameGroup: beginGroupRename, ungroup,
     reorderLayers: reorderSelection,
@@ -7229,7 +7256,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     setContextMenu, setCreateMenu, setFileTargetNodeId, setPickerOpen, setSelectedConnectionId,
     setVideoPreviewNodeId, setPosterTarget, setCastTarget, setPolishNode, setNotice,
     openImageNode, openFileNode, openSkillMenu,
-    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip,
+    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip, requestVideoBgm,
     duplicateNode, deleteNode, patchNode, placeNewNode, pasteClipboard, fitView, mutate,
     setConnectionRole, createGroup, beginGroupRename, ungroup, reorderSelection,
   ])

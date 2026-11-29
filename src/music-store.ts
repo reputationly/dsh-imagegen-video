@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { MusicAudioAsset, MusicGenerateRequest, MusicHistoryEntry, MusicPlay } from './protocol.ts'
+import type { MusicAudioAsset, MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicVideoTarget } from './protocol.ts'
 import { MUSIC_API } from './protocol.ts'
 import { imageDataRoot } from './image-storage-path.ts'
 
@@ -119,6 +119,9 @@ export async function appendMusicHistory(
       ...(request.channel ?? '').trim() === '' ? {} : { channel: request.channel },
       ...(request.upstream ?? '').trim() === '' ? {} : { model: request.upstream },
       ...request.priceCny === undefined ? {} : { priceCny: request.priceCny },
+      // The clip a video score was written for. Small, and the only thing that
+      // lets the still-unpaid-for mix run after a restart.
+      ...request.targetVideo === undefined ? {} : { targetVideo: request.targetVideo },
       audios: stored,
       ...source === undefined ? {} : {
         parentId: source.id,
@@ -205,6 +208,7 @@ export interface PendingMusicTask {
     abc?: string
     priceCny?: number
     sourceEntryId?: string
+    targetVideo?: MusicVideoTarget
   }
 }
 

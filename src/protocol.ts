@@ -984,6 +984,24 @@ export type MusicPlay = 'song' | 'instrumental' | 'cover' | 'score' | 'video-bgm
 /** The two user-facing cost/quality tiers for writing a song. */
 export type MusicTier = 'standard' | 'master'
 
+/**
+ * The video a `video-bgm` request writes a score for.
+ *
+ * The clip itself is never uploaded to a music engine: this only carries enough
+ * to show the source, to size the score to the clip, and to find the local file
+ * again when the mix runs on this machine.
+ */
+export interface MusicVideoTarget {
+  /** A host-served clip URL (`VIDEO_API.file/...` or `GALLERY_API.videoFile/...`). */
+  url: string
+  mime?: string
+  /** Client hint at parse time; the host overwrites it with the probed duration. */
+  durationSeconds?: number
+  title?: string
+  nodeId?: string
+  canvasId?: string
+}
+
 /** One request to render music. The client never names an upstream music model. */
 export interface MusicGenerateRequest {
   play: MusicPlay
@@ -1029,6 +1047,8 @@ export interface MusicGenerateRequest {
    * still makes this a descendant of that entry.
    */
   sourceEntryId?: string
+  /** Present for `video-bgm`: the clip the score is written for. */
+  targetVideo?: MusicVideoTarget
   /** Reattach to an already submitted remote task after a host restart. */
   resume?: { taskId: string; submittedAt: number }
 }
@@ -1090,6 +1110,11 @@ export interface MusicHistoryEntry {
   rootId?: string
   /** Read as `generation ?? 1`; only derived takes carry a value above 1. */
   generation?: number
+  /**
+   * The clip this score was written for, kept so the mix can still run after a
+   * host restart — the paid score must never become "generate it again".
+   */
+  targetVideo?: MusicVideoTarget
 }
 
 /** Internal queue state for one music render. */
