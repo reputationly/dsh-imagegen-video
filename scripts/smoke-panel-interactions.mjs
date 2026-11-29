@@ -984,6 +984,7 @@ await check('M4 a clip node starts video-bgm: no lyric editor, and the submit ca
   assert.ok(text.includes('镜头一'), 'the source clip is named')
   assert.ok(text.includes('10 秒'), 'the recorded clip length is shown')
   assert.ok(text.includes('检查不通过不会产生费用'), 'the free preflight is promised before paying')
+  assert.ok(text.includes('¥0.8'), 'the price of the score is on the form before submitting')
 
   musicState.submitError = { code: 'video-too-long', message: '视频 301.4 秒，超过 300 秒上限：请先剪出一段再来配乐' }
   await fillMusicPrompt('温暖的弦乐铺底，中速')

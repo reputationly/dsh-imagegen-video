@@ -281,6 +281,14 @@ await check('M7 the music UI hides models and exposes the agreed creation flow',
   const panel = readFileSync(new URL('../src/client/MusicPanel.tsx', import.meta.url), 'utf8')
   const shell = readFileSync(new URL('../src/client/ImageGenPanel.tsx', import.meta.url), 'utf8')
   const locales = readFileSync(new URL('../src/client/locales.ts', import.meta.url), 'utf8')
+  // Both entry points for a video score, and the fact that they are the SAME
+  // action: the toolbar button and the menu item must not grow two code paths.
+  const nodeBody = readFileSync(new URL('../src/client/canvas/node-body.tsx', import.meta.url), 'utf8')
+  const menu = readFileSync(new URL('../src/client/canvas/context-menu.tsx', import.meta.url), 'utf8')
+  assert.equal(nodeBody.includes('A.requestVideoBgm(node)'), true, 'the clip hover toolbar starts a score')
+  assert.equal(menu.includes('A.requestVideoBgm(node)'), true, 'the clip context menu starts the same score')
+  assert.equal(nodeBody.includes("tt('canvas.videoBgm')"), true)
+  assert.equal(menu.includes("tt('canvas.videoBgm')"), true)
   assert.equal(panel.includes('<select'), false, 'the workbench must not grow a model dropdown')
   assert.equal(panel.includes('LYRIC_SEGMENTS'), true)
   assert.equal(panel.includes('music.submit'), true)
@@ -446,6 +454,44 @@ await check('M10 the pending mirror and the restart path both keep sourceEntryId
     assert.equal(written.length, 1, 'the in-flight render writes one pending row')
     assert.equal(written[0].request.sourceEntryId, source.id, 'the chain survives a host restart')
     queue.dispose()
+
+    // A video score's target must survive the same round trip: otherwise a task
+    // that finishes after a restart has no clip to mix onto, and the ¥0.8 spent
+    // on it can only be re-spent.
+    const scored = []
+    const scoredQueue = new host.MusicTaskQueue((request, signal) => runtime.runMusic(request, signal), 1, {
+      readPending: async () => ({ tasks: [] }),
+      writePending: async entry => { scored.push(entry) },
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    scoredQueue.submit({
+      play: 'video-bgm',
+      prompt: '温暖的弦乐',
+      durationSeconds: 10,
+      durationMode: 'exact',
+      targetVideo: { url: '/api/dsh-imagegen/video/file/clip-0.mp4', mime: 'video/mp4', durationSeconds: 10, title: '镜头一', canvasId: 'canvas-1' },
+    })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(scored.length, 1, 'the in-flight video score wrote one pending row')
+    assert.equal(scored[0].request.targetVideo.canvasId, 'canvas-1', 'the clip travels with the pending row')
+    scoredQueue.dispose()
+
+    let restoredScore
+    const scoredRestore = new host.MusicTaskQueue(async request => {
+      restoredScore = request
+      return { audios: [] }
+    }, 1, {
+      readPending: async () => ({ tasks: scored }),
+      writePending: async () => {},
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    await scoredRestore.restorePending()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(restoredScore.targetVideo.durationSeconds, 10, 'the resumed score still knows its clip')
+    assert.equal(restoredScore.targetVideo.title, '镜头一')
+    scoredRestore.dispose()
 
     // And the restart path rebuilds the same request, so the finished row still
     // chains even though the browser that submitted it is long gone.
