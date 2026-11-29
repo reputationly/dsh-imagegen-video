@@ -123,6 +123,13 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
   const [referenceAudioBytes, setReferenceAudioBytes] = useState<number | undefined>(undefined)
   const [abc, setAbc] = useState('')
   const [originalAbc, setOriginalAbc] = useState('')
+  /**
+   * The history entry this draft derives from, set by 改谱 / 改编它.
+   *
+   * Bound to the click and cleared as soon as the user picks another play mode:
+   * it says "I continued from that one", never "this content resembles that one".
+   */
+  const [sourceEntryId, setSourceEntryId] = useState<string | undefined>(undefined)
   const [tasks, setTasks] = useState<MusicTaskSummary[]>([])
   const [history, setHistory] = useState<MusicHistoryEntry[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -154,8 +161,9 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
       ...play === 'cover' ? { coverMode } : {},
       ...play === 'cover' && coverMode === 'fast' && numericInput(coverStrength) !== undefined ? { coverStrength: numericInput(coverStrength) } : {},
       ...play === 'score' ? { abc } : {},
+      ...sourceEntryId === undefined ? {} : { sourceEntryId },
     }
-  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc])
+  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc, sourceEntryId])
   const route = useMemo(() => routeMusic(draft), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
@@ -208,6 +216,16 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
   }, [active, hasLiveTask])
 
   const selected = history.find(entry => entry.id === selectedId) ?? history[0]
+  /** Version facts for the selected entry: its number, its series, its parent. */
+  const selectedVersion = useMemo(() => {
+    if (selected === undefined) return undefined
+    const root = selected.rootId ?? selected.id
+    return {
+      generation: selected.generation ?? 1,
+      seriesCount: history.filter(entry => (entry.rootId ?? entry.id) === root).length,
+      parentId: selected.parentId === undefined ? undefined : history.find(entry => entry.id === selected.parentId)?.id,
+    }
+  }, [history, selected])
   const liveTask = tasks.find(task => task.status === 'queued' || task.status === 'running') ?? tasks[0]
   const unsavedCompletedTask = tasks.find(task => task.status === 'completed' && task.resultAudio !== undefined && task.resultEntryId === undefined)
 
@@ -270,6 +288,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
       setReferenceAudioName(`${entry.title}.${audio.mime.includes('wav') ? 'wav' : 'mp3'}`)
       setReferenceAudioBytes(blob.size)
       setPlay('cover')
+      setSourceEntryId(entry.id)
       if (prompt.trim() === '') setPrompt(tt('music.cover.defaultPrompt'))
     } catch {
       setError(tt('music.cover.errorRead'))
@@ -279,6 +298,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
   const loadScoreForEditing = (entry: MusicHistoryEntry): void => {
     if (entry.scoreAbc === undefined) return
     setPlay('score')
+    setSourceEntryId(entry.id)
     setAbc(entry.scoreAbc)
     setOriginalAbc(entry.scoreAbc)
     setPrompt(entry.prompt)
@@ -384,6 +404,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
     setReferenceAudioBytes(undefined)
     setAbc(request.abc ?? '')
     setOriginalAbc(request.abc ?? '')
+    setSourceEntryId(request.sourceEntryId)
     setError(null)
   }
   const removeEntry = async (id: string): Promise<void> => {
@@ -406,7 +427,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
       <nav className={css.modeRail} aria-label={tt('music.nav')}> 
         <h2 className={css.railTitle}>{tt('music.nav')}</h2>
         {modes.map(mode => (
-          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')} onClick={() => { if (mode.enabled) setPlay(mode.id as MusicPlay) }}>
+          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')} onClick={() => { if (mode.enabled) { setPlay(mode.id as MusicPlay); setSourceEntryId(undefined) } }}>
             <span className={css.modeName}>{mode.name}</span>
             <span className={css.modeHint}>{mode.hint}</span>
           </button>
@@ -625,6 +646,15 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
                 </div>
                 {selected.audios[0] !== undefined ? <audio controls preload="metadata" src={selected.audios[0].url} /> : null}
               </div>
+              {selectedVersion === undefined ? null : (
+                <div className={`${css.historyMeta} ${css.hintSpaced}`}>
+                  <span>{tt('music.version.label', { n: selectedVersion.generation })}</span>
+                  {selectedVersion.seriesCount > 1 ? <span>{tt('music.version.series', { count: selectedVersion.seriesCount })}</span> : null}
+                  {selectedVersion.parentId === undefined ? null : (
+                    <button type="button" className={css.smallButton} onClick={() => { setSelectedId(selectedVersion.parentId ?? null) }}>{tt('music.version.previous')}</button>
+                  )}
+                </div>
+              )}
               <div className={css.historyActions}>
                 {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? (
                   <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(selected.id) }}>{tt('music.canvas.add')}</button>
@@ -700,6 +730,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProp
                   <span>{formatTime(entry.createdAt)}</span>
                   {entry.priceCny === undefined ? null : <span>{formatPriceCny(entry.priceCny)}</span>}
                   {entry.scoreAbc === undefined ? null : <span>{tt('music.hasScore')}</span>}
+                  {(entry.generation ?? 1) > 1 ? <span>v{entry.generation}</span> : null}
                 </div>
                 {entry.audios[0] !== undefined ? <audio controls preload="none" src={entry.audios[0].url} /> : null}
                 <div className={css.historyActions}>

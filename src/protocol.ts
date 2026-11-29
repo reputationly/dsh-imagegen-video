@@ -1021,6 +1021,14 @@ export interface MusicGenerateRequest {
   coverStrength?: number
   /** ABC score input for the score-editing play. */
   abc?: string
+  /**
+   * The history entry whose audio/score this request derives from.
+   *
+   * Set by the two "continue from this one" actions (改谱 / 改编它). It binds to
+   * the click, not to content similarity: editing the whole score afterwards
+   * still makes this a descendant of that entry.
+   */
+  sourceEntryId?: string
   /** Reattach to an already submitted remote task after a host restart. */
   resume?: { taskId: string; submittedAt: number }
 }
@@ -1076,6 +1084,12 @@ export interface MusicHistoryEntry {
   audios: MusicAudioAsset[]
   scoreAbc?: string
   upstreamTaskId?: string
+  /** The entry this one was derived from, when the user continued from it. */
+  parentId?: string
+  /** The first entry of the series this one belongs to. */
+  rootId?: string
+  /** Read as `generation ?? 1`; only derived takes carry a value above 1. */
+  generation?: number
 }
 
 /** Internal queue state for one music render. */

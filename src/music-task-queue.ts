@@ -72,6 +72,9 @@ export class MusicTaskQueue {
           ...request.coverMode === undefined ? {} : { coverMode: request.coverMode },
           ...request.coverStrength === undefined ? {} : { coverStrength: request.coverStrength },
           ...(request.abc ?? '').trim() === '' ? {} : { abc: request.abc },
+          // The version chain must survive a restart: the new entry is written
+          // when the resumed task finishes, long after the browser is gone.
+          ...request.sourceEntryId === undefined ? {} : { sourceEntryId: request.sourceEntryId },
           // referenceAudio bytes are input-only and intentionally not written here:
           // pending state exists to resume polling without repaying, not to mirror
           // a multi-megabyte upload into JSON. A post-restart retry asks the user
@@ -174,6 +177,7 @@ export class MusicTaskQueue {
           ...entry.request.coverMode === undefined ? {} : { coverMode: entry.request.coverMode },
           ...entry.request.coverStrength === undefined ? {} : { coverStrength: entry.request.coverStrength },
           ...(entry.request.abc ?? '').trim() === '' ? {} : { abc: entry.request.abc },
+          ...entry.request.sourceEntryId === undefined ? {} : { sourceEntryId: entry.request.sourceEntryId },
           ...entry.request.priceCny === undefined ? {} : { priceCny: entry.request.priceCny },
           ...entry.channelId === undefined ? {} : { channelId: entry.channelId },
           channel: entry.channelName,

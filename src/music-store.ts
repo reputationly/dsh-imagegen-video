@@ -91,6 +91,12 @@ export async function appendMusicHistory(
       })
     }
     const firstLine = (request.lyrics ?? '').split('\n').map(line => line.trim()).find(line => line !== '' && !line.startsWith('[')) ?? ''
+    // The chain is resolved against the index as it is now, before the new row
+    // is prepended: a source that the 30-entry cap already evicted is simply
+    // "no source" rather than an error, because the audio the user paid for is
+    // still worth keeping.
+    const previous = (await readIndex()).filter(row => row.id !== id)
+    const source = request.sourceEntryId === undefined ? undefined : previous.find(row => row.id === request.sourceEntryId)
     const entry: MusicHistoryEntry = {
       id,
       createdAt: Date.now(),
@@ -114,10 +120,15 @@ export async function appendMusicHistory(
       ...(request.upstream ?? '').trim() === '' ? {} : { model: request.upstream },
       ...request.priceCny === undefined ? {} : { priceCny: request.priceCny },
       audios: stored,
+      ...source === undefined ? {} : {
+        parentId: source.id,
+        rootId: source.rootId ?? source.id,
+        generation: (source.generation ?? 1) + 1,
+      },
       ...extra.scoreAbc === undefined ? {} : { scoreAbc: extra.scoreAbc },
       ...extra.upstreamTaskId === undefined ? {} : { upstreamTaskId: extra.upstreamTaskId },
     }
-    const entries = [entry, ...(await readIndex()).filter(row => row.id !== id)]
+    const entries = [entry, ...previous]
     const evicted = entries.splice(MUSIC_HISTORY_MAX)
     for (const row of evicted) await removeEntryFiles(row)
     await writeIndex(entries)
@@ -193,6 +204,7 @@ export interface PendingMusicTask {
     coverStrength?: number
     abc?: string
     priceCny?: number
+    sourceEntryId?: string
   }
 }
 

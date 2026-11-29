@@ -381,6 +381,94 @@ await check('M8 one history entry copies its audio into the canvas asset library
   assert.equal(goneFile.code, 'music-audio-missing', 'a pruned file is reported as missing audio')
 })
 
+await check('M9 derived takes remember their parent, root and generation', async () => {
+  // M4 leaves a real entry behind; the chain assertions count rows, so start clean.
+  await host.clearMusicHistory()
+  const write = async (prompt, extra = {}) => (await host.appendMusicHistory(
+    { play: 'score', prompt, abc: 'X:1\nK:C\nC D E', ...extra },
+    [{ bytes: MP3, mime: 'audio/mpeg' }],
+  ))[0]
+
+  const a = await write('第一版')
+  assert.equal(a.parentId, undefined, 'an original take has no parent')
+  assert.equal(a.generation, undefined, 'generation is omitted, not written as 1')
+
+  const b = await write('第二版', { sourceEntryId: a.id })
+  assert.equal(b.parentId, a.id)
+  assert.equal(b.rootId, a.id)
+  assert.equal(b.generation, 2)
+
+  const c = await write('第三版', { sourceEntryId: b.id })
+  assert.equal(c.parentId, b.id)
+  assert.equal(c.rootId, a.id, 'the root stays the first take, not the immediate parent')
+  assert.equal(c.generation, 3)
+
+  // A sibling: the second 改谱 from the same parent. Allowed on purpose.
+  const sibling = await write('第二版·另一条', { sourceEntryId: a.id })
+  assert.equal(sibling.generation, 2)
+  assert.equal(sibling.rootId, a.id)
+
+  const manual = await write('手工粘贴的谱')
+  assert.equal(manual.parentId, undefined, 'pasting a score invents no source')
+
+  const orphan = await write('来源已被淘汰', { sourceEntryId: 'entry-that-is-gone' })
+  assert.equal(orphan.parentId, undefined, 'an evicted source means "no source", not an error')
+  assert.equal(orphan.audios.length, 1, 'the paid audio still lands in history')
+
+  const listed = await host.listMusicHistory()
+  assert.equal(listed.length, 6)
+  assert.equal(listed[0].id, orphan.id, 'the newest take is first')
+
+  await host.clearMusicHistory()
+})
+
+await check('M10 the pending mirror and the restart path both keep sourceEntryId', async () => {
+  const source = (await host.appendMusicHistory(
+    { play: 'song', prompt: '母本', lyrics: 'la' },
+    [{ bytes: MP3, mime: 'audio/mpeg' }],
+  ))[0]
+
+  const upstream = await startUpstream()
+  try {
+    const runtime = new host.ImageGenerationRuntime(() => ({
+      channels: [{ id: 'default', preset: '', name: 'MusicChannel', apiUrl: upstream.base, apiKey: 'sk-test', apiUrlFull: false, models: [], videoModels: [] }],
+      defaultChannelId: 'default',
+    }))
+    const written = []
+    const queue = new host.MusicTaskQueue((request, signal) => runtime.runMusic(request, signal), 1, {
+      readPending: async () => ({ tasks: [] }),
+      writePending: async entry => { written.push(entry) },
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    queue.submit({ play: 'score', prompt: '从母本改谱', abc: 'X:1\nK:C\nC D E', sourceEntryId: source.id })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(written.length, 1, 'the in-flight render writes one pending row')
+    assert.equal(written[0].request.sourceEntryId, source.id, 'the chain survives a host restart')
+    queue.dispose()
+
+    // And the restart path rebuilds the same request, so the finished row still
+    // chains even though the browser that submitted it is long gone.
+    let seen
+    const restored = new host.MusicTaskQueue(async request => {
+      seen = request
+      return { audios: [] }
+    }, 1, {
+      readPending: async () => ({ tasks: written }),
+      writePending: async () => {},
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    await restored.restorePending()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(seen.sourceEntryId, source.id, 'the resumed request still names its source')
+    restored.dispose()
+  } finally {
+    await upstream.close()
+    await host.clearMusicHistory()
+  }
+})
+
 rmSync(dataRoot, { recursive: true, force: true })
 
 for (const row of results) console.log(row)
