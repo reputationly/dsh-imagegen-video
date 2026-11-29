@@ -186,6 +186,8 @@ const musicState = {
   mixError: null,
   /** Set to an envelope body to make the next submit fail (a refused preflight). */
   submitError: null,
+  /** URL the host reports for the next mixed clip (a check may point it elsewhere). */
+  mixVideoUrl: '/api/dsh-imagegen/video/file/clip-scored-0.mp4',
 }
 
 /** One finished clip in the unified history: opening it must NOT leave the
@@ -282,7 +284,7 @@ const fetchStub = async (input, init) => {
     musicState.mixAttempts.push(body)
     if (musicState.mixError !== null) return json({ ok: false, ...musicState.mixError })
     musicState.mixes.push(body)
-    return json({ ok: true, entryId: 'clip-scored', video: { url: '/api/dsh-imagegen/video/file/clip-scored-0.mp4', mime: 'video/mp4', duration: 10 } })
+    return json({ ok: true, entryId: 'clip-scored', video: { url: musicState.mixVideoUrl, mime: 'video/mp4', duration: 10 } })
   }
   if (path.includes('/music/file/')) {
     return { ok: true, status: 200, blob: async () => new jsdomWindow.Blob([new Uint8Array(2048)], { type: 'audio/mpeg' }) }
@@ -1008,6 +1010,74 @@ await check('M5 the music workbench still exposes no model picker or model name'
   const panel = musicPanel()
   assert.equal(panel.querySelector('select'), null, 'no model dropdown')
   assert.equal(/music2|ace-step|minimax-music3/i.test(panel.textContent ?? ''), false, 'no engine name reaches the user')
+})
+
+await check('M6 a clip node takes the picture\u2019s own ratio, once, and never overrides a manual size', async () => {
+  // The default box every clip node is created at (see clipNodeSize(16, 9, …)).
+  const DEFAULT_BOX = { width: 240, height: 135 }
+  canvasDocument.nodes = [
+    {
+      id: 'node-portrait', type: 'video', title: '手机竖屏', x: 100, y: 100,
+      width: DEFAULT_BOX.width, height: DEFAULT_BOX.height,
+      metadata: { status: 'success', video: { url: '/api/dsh-imagegen/video/file/portrait-0.mp4', mime: 'video/mp4', duration: 4 } },
+    },
+    {
+      id: 'node-resized', type: 'video', title: '手动拖过', x: 600, y: 100,
+      width: 400, height: 300,
+      metadata: { status: 'success', video: { url: '/api/dsh-imagegen/video/file/resized-0.mp4', mime: 'video/mp4', duration: 4 } },
+    },
+  ]
+  canvasDocument.connections = []
+  await remountCanvas()
+  await waitForSelector(view, '[data-node-id="node-portrait"] video')
+
+  // jsdom decodes no media: hand the element the size a browser would report.
+  const announce = (nodeId, width, height) => {
+    const element = view.querySelector(`[data-node-id="${nodeId}"] video`)
+    Object.defineProperty(element, 'videoWidth', { configurable: true, value: width })
+    Object.defineProperty(element, 'videoHeight', { configurable: true, value: height })
+    element.dispatchEvent(new jsdomWindow.Event('loadedmetadata', { bubbles: false }))
+  }
+  announce('node-portrait', 360, 640)
+  announce('node-resized', 360, 640)
+
+  const fitted = await waitUntil(() => {
+    const node = (canvasSaves.at(-1)?.nodes ?? []).find(entry => entry.id === 'node-portrait')
+    return node !== undefined && node.height > node.width
+  })
+  assert.ok(fitted, 'the portrait clip becomes a portrait node')
+  const saved = canvasSaves.at(-1).nodes
+  const portrait = saved.find(entry => entry.id === 'node-portrait')
+  assert.equal(portrait.width, 135, `9:16 keeps the ratio (${portrait.width}x${portrait.height})`)
+  assert.equal(portrait.height, 240)
+  // Centre preserved: 100+ (240-135)/2 = 152.5 -> 153, 100+ (135-240)/2 = 47.5 -> 48.
+  assert.equal(portrait.x, 153)
+  assert.equal(portrait.y, 48)
+  const manual = saved.find(entry => entry.id === 'node-resized')
+  assert.equal(manual.width, 400, 'a size the user dragged is not touched')
+  assert.equal(manual.height, 300)
+})
+
+await check('M7 a scored clip whose canvas is gone is reported, not dropped onto another canvas', async () => {
+  const missingCanvas = 'canvas-this-one-was-deleted'
+  musicState.entries[0] = { ...musicState.entries[0], targetVideo: { ...musicState.entries[0].targetVideo, canvasId: missingCanvas } }
+  musicState.mixVideoUrl = '/api/dsh-imagegen/video/file/clip-orphan-0.mp4'
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  await selectMusicEntry('镜头一配乐')
+  await waitForSelector(view, '[data-music-mix]')
+  musicState.mixes.length = 0
+  buttonWithText(musicPanel(), '保留原声合成 · 免费').dispatchEvent(click())
+  await waitUntil(() => musicState.mixes.length > 0)
+  await waitForSelector(view, '[data-canvas-workspace]')
+  const told = await waitUntil(() => (canvasWorkspace().textContent ?? '').includes('那张画布已不存在'))
+  assert.ok(told, 'the user is told the original canvas is gone')
+  await tick(200)
+  const dropped = (canvasSaves.at(-1)?.nodes ?? []).some(entry => (entry.metadata?.video?.url ?? '').includes('clip-orphan'))
+  assert.equal(dropped, false, 'the clip is NOT dropped onto whichever canvas is open')
+  // Put the fixture back for anything that runs after this check.
+  musicState.entries[0] = { ...musicState.entries[0], targetVideo: { ...musicState.entries[0].targetVideo, canvasId: 'canvas-one' } }
+  musicState.mixVideoUrl = '/api/dsh-imagegen/video/file/clip-scored-0.mp4'
 })
 
 /* ---------------------------------------------------------------- teardown */

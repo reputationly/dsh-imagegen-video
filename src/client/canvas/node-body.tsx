@@ -190,6 +190,8 @@ export interface NodeBodyActions {
   favoriteVideoNode: (node: CanvasNode) => void
   /** 给这段视频配乐：切到音乐工作台并带上来源。 */
   requestVideoBgm: (node: CanvasNode) => void
+  /** 成片加载出真实画面尺寸后，把节点改成它自己的比例（只对未动过默认尺寸的节点生效）。 */
+  fitClipNodeToVideo: (node: CanvasNode, videoWidth: number, videoHeight: number) => void
   runStoryboard: (node: CanvasNode) => void
   submitShot: (node: CanvasNode, index: number) => void
   startStoryboardStitch: (ids: string[]) => void
@@ -577,6 +579,9 @@ return <>
                 // seek without any asset copy inside the canvas.
                 src={video.url}
                 onPointerDown={event => event.stopPropagation()}
+                // The document has no idea whether this clip is landscape or a
+                // phone video; the element does, one tick later.
+                onLoadedMetadata={event => { A.fitClipNodeToVideo(node, event.currentTarget.videoWidth, event.currentTarget.videoHeight) }}
                 onError={() => A.setBrokenVideoIds(previous => previous.has(node.id) ? previous : new Set(previous).add(node.id))}
               />
           : isGenerating || metadata.status === 'idle'

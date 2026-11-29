@@ -775,8 +775,8 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 | `pnpm typecheck` | 通过 |
 | `pnpm build` | 通过 |
 | `node scripts/smoke-music.mjs` | 13 项通过（新增 M8 画布导入、M9 版本链、M10 pending 往返、M11 付费前预检） |
-| `node scripts/smoke-bgm.mjs` | 12 项通过（argv 逐项断言 + 注入假 mixer 的路由检查） |
-| `node scripts/smoke-panel-interactions.mjs` | P0–P13 + M1–M5 全通过 |
+| `node scripts/smoke-bgm.mjs` | 13 项通过（argv 逐项断言 + 注入假 mixer 的路由检查 + 工具查找自愈） |
+| `node scripts/smoke-panel-interactions.mjs` | P0–P13 + M1–M7 全通过（M6 竖屏节点比例、M7 目标画布已删除） |
 | `pnpm test` | 全量通过（879 个 PASS，0 FAIL；含 `smoke-panel-interactions` 的 P0–P13 + M1–M5） |
 | `node scripts/verify-pack.mjs` | 通过；产物 `q253595422-dsh-imagegen-video-1.35.0-suanli.3.tgz`，`package.json` 与 `PLUGIN_VERSION` 一致、发行说明在包内 |
 | 真实 ffmpeg（本机 8.1.2，额外验证，非必跑） | 3s 有声视频 `mix` → 3.00s / 640×360 / h264+aac；2.4s 竖屏 `replace` → 2.40s / 360×640；1s 配乐循环填满 3s |
@@ -800,5 +800,5 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 2. **`mode: 'compose'` 的显示债务**：合成产物在视频历史与画布徽标里显示「拼接合成」（§3 第 11 条）。
 3. **时长边界**：8 秒目标已实测精确贴合；但 5 秒下限（`max(5, …)` 的抬升）与接近 300 秒的长配乐没有真实跑过，ACE-Step 在两端是否有隐性偏差未验证。
 4. **未做自由配对**：合成只能对"这条配乐当初为哪段视频写的"生效（§3 第 10 条），这是范围决定。
-5. **工具的查找结果是缓存的**（`createClipBgmMixer` 与 `createClipComposer` 同款）：宿主运行期间刚装上或卸掉 ffmpeg/ffprobe，要等下一次构造（通常是一次宿主重启）才会重新判断。失败方向是安全的——预检会把"以为有、其实刚没了"的场景挡在 `bgm-encode-failed`，不会悄悄收钱；但提示语可能说"工具在"。
-6. **两处已识别、未做的硬化**：①「目标画布已被删除」只有实现和提示，没有测试打到那条分支（`CanvasWorkspace` 的 `projects` 判空 + `canvas.importTargetMissing`）；②画布上由竖屏片段生成的视频节点沿用的是横屏节点外形（`addClipNode` 的固定 footprint），节点框与画面比例不一致，属于观感问题而非功能缺失。
+5. **工具的查找结果**：`createClipBgmMixer` 现在只缓存"两个工具都找到"的成功结果，半找全/空结果会在下次调用重新解析——用户装完 ffmpeg 可以不重启宿主直接重试；反向（装完后又被删）由 spawn 失败兜住：那次报 `bgm-tools-missing` 并清掉缓存，下一次重新判断。`createClipComposer`（拼接）仍是旧的全量缓存，方向安全但需要重启，未改。
+6. **竖屏片段的节点外形已修**：以前任何来源的成片节点都按 16:9 建（`addClipNode` 的固定 footprint），竖屏片段被裁在一个横向卡片里。现在节点在 `loadedmetadata` 时按画面真实比例自重一次（`clipNodeSize` + `fitClipNodeToVideo`），且**只对仍是默认尺寸的节点生效**——用户拖过的大小、composer 自己选的尺寸都不动。已发布的旧画布里那些 240×160 的节点不会被改写。

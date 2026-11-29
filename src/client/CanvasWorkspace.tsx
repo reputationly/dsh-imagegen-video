@@ -77,7 +77,7 @@ import { CanvasErrorToast, CanvasNoticeToast, CanvasVideoPreviewOverlay, CanvasW
 import { CanvasProposalBar } from './canvas/proposal-bar.tsx'
 import { BackgroundDockMenu, DockAddMenu, ImageDockMenu, NodeAddMenu, TopBarMenu, type DockAddKind } from './canvas/dock-menus.tsx'
 import {
-  annotationAnchor, assetOf, assetToDataUrl, attachedCards, bezierPath, clamp01, clampScale, cloneNodesWithCards, freeColumnX, imageDataUrl, isAnnotationCard, isPoseNode, isSketchNode, layerKindLabel, liveAnnotations, newId, nodeAnchor, nodeMetadata, nodeSizeFromRatio, nodesBounds, normalizeConfigNodeSizes, pruneAnnotations, removeNodesAndCards, resizedRect, sizeForAsset, textStyleOf, usableAsset, videoOf,
+  annotationAnchor, assetOf, assetToDataUrl, attachedCards, bezierPath, clamp01, clampScale, clipNodeSize, cloneNodesWithCards, freeColumnX, imageDataUrl, isAnnotationCard, isPoseNode, isSketchNode, layerKindLabel, liveAnnotations, newId, nodeAnchor, nodeMetadata, nodeSizeFromRatio, nodesBounds, normalizeConfigNodeSizes, pruneAnnotations, removeNodesAndCards, resizedRect, sizeForAsset, textStyleOf, usableAsset, videoOf,
 } from './canvas/node-model.ts'
 import { CONFIG_NODE_SIZE, DROP_IMAGE_MAX_BYTES, WORLD_PAD, POSE_NODE_SIZE, SKETCH_ERASER_RADIUS, SKETCH_WIDTH_DOTS, FILE_NODE_SIZE, GRID_SIZE, IMAGE_NODE_SIZE, LEGACY_CONFIG_NODE_SIZE, MAX_SCALE, MIN_SCALE, PICKER_TABS, SKETCH_COLORS, SKETCH_EXPORT_WIDTH, SKETCH_NODE_SIZE, SKETCH_WIDTHS, STORYBOARD_NODE_SIZE, TEXT_NODE_SIZE } from './canvas/constants.ts'
 import { gridStepFor, invScaleFor, zoomBandOf } from './canvas/zoom-band.ts'
@@ -3520,6 +3520,32 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   }, [document, onVideoBgmRequest])
 
   /**
+   * Give a clip node the aspect ratio of the picture it shows.
+   *
+   * A clip added from history, the picker or a score mix only carries its served
+   * URL — nothing in the document says whether it is landscape or a phone video,
+   * so the node was created at the 16:9 default and a portrait clip sat cropped
+   * in a landscape card. The element knows the real size as soon as metadata
+   * arrives, and this corrects the node ONCE, only while it still has the
+   * untouched default box: a size the user dragged is their decision, and a
+   * composer run already chose its own.
+   */
+  const fitClipNodeToVideo = useCallback((node: CanvasNode, videoWidth: number, videoHeight: number): void => {
+    if (!(videoWidth > 0) || !(videoHeight > 0)) return
+    const untouched = clipNodeSize(16, 9, IMAGE_NODE_SIZE)
+    if (node.width !== untouched.width || node.height !== untouched.height) return
+    const fitted = clipNodeSize(videoWidth, videoHeight, IMAGE_NODE_SIZE)
+    if (fitted.width === node.width && fitted.height === node.height) return
+    // Keep the centre: connections and neighbours were placed around this node.
+    patchNode(node.id, {
+      width: fitted.width,
+      height: fitted.height,
+      x: Math.round(node.x + (node.width - fitted.width) / 2),
+      y: Math.round(node.y + (node.height - fitted.height) / 2),
+    })
+  }, [patchNode])
+
+  /**
    * Grab the clip's current frame as a new image node.
    *
    * Runs in the browser: the clip is same-origin and already Range-served, so
@@ -5163,7 +5189,9 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
    * the two entry points cannot drift apart.
    */
   const addClipNode = useCallback((clip: { url: string; mime: string; duration?: number; title?: string }): void => {
-    const footprint = nodeSizeFromRatio('16:9', IMAGE_NODE_SIZE)
+    // Created at the default 16:9 box; the element corrects it to the clip's real
+    // ratio as soon as metadata arrives (see `fitClipNodeToVideo`).
+    const footprint = clipNodeSize(16, 9, IMAGE_NODE_SIZE)
     const center = canvasCenter()
     const id = newId('node')
     mutate(previous => ({
@@ -6948,7 +6976,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     openImageNode, openFileNode, openSkillMenu, openNodeAddMenu, scheduleNodeAddMenuClose,
     handleConnectStart, handleResizeStart, beginAnnotationDrag, moveAnnotationDrag, endAnnotationDrag,
     toggleAnnotate, removeNodeBackground, splitLayers, retryGeneration, retryVideoGeneration,
-    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, runStoryboard, submitShot,
+    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, fitClipNodeToVideo, runStoryboard, submitShot,
     startStoryboardStitch, openStoryboardWriteback, clearBrokenVideo, patchSketchStrokes, patchSketchAsset, patchStageRig,
     openStage: (nodeId: string) => { setStageNodeId(nodeId) },
     reportError: (message: string) => { setError(message) },
@@ -6958,7 +6986,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     openImageNode, openFileNode, openSkillMenu, openNodeAddMenu, scheduleNodeAddMenuClose,
     handleConnectStart, handleResizeStart, beginAnnotationDrag, moveAnnotationDrag, endAnnotationDrag,
     toggleAnnotate, removeNodeBackground, splitLayers, retryGeneration, retryVideoGeneration,
-    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, runStoryboard, submitShot,
+    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, fitClipNodeToVideo, runStoryboard, submitShot,
     startStoryboardStitch, openStoryboardWriteback, clearBrokenVideo, patchSketchStrokes, patchSketchAsset, patchStageRig, mutate])
 
   const renderNodeBody = (node: CanvasNode): React.JSX.Element =>

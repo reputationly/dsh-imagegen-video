@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { GALLERY_API, VIDEO_API, type MusicVideoTarget } from './protocol.ts'
 import { resolveServedClip } from './clip-compose.ts'
-import { describeTools, findTool, runProcess, tail, type ToolPair } from './video-tools.ts'
+import { describeTools, findTool, runProcess, tail, type ProcessResult, type ToolPair } from './video-tools.ts'
 
 // --------------------------------------------------------------- constants
 
@@ -388,11 +388,47 @@ function assertServedClipUrl(url: string): void {
  * resolved lazily on first use, so a machine without ffmpeg still runs every
  * other music feature and only the preflight reports the missing tool.
  */
-export function createClipBgmMixer(): ClipBgmMixer {
+export interface ClipBgmMixerOptions {
+  /**
+   * Tool lookup override, mainly so tests can simulate "not installed yet".
+   * Production omits it and gets `findTool`'s absolute-path discovery.
+   */
+  lookup?: (name: 'ffmpeg' | 'ffprobe') => string | undefined
+}
+
+export function createClipBgmMixer(options: ClipBgmMixerOptions = {}): ClipBgmMixer {
+  const lookup = options.lookup ?? findTool
   let cached: ToolPair | undefined
+  /**
+   * Resolve the tools, but do not cache a FAILED answer forever.
+   *
+   * The common real-world sequence is: the user hits "ffmpeg is missing", installs
+   * it, and retries — without restarting the host. Caching `undefined` would keep
+   * failing until a restart, which reads as "the plugin is broken". A successful
+   * pair stays cached (that is the steady state); a half-found or empty pair is
+   * re-checked on the next call. `dropTools` covers the other direction: a cached
+   * path that no longer launches is forgotten so the next call re-checks.
+   */
   const locate = (): ToolPair => {
-    if (cached === undefined) cached = { ffmpeg: findTool('ffmpeg'), ffprobe: findTool('ffprobe') }
+    if (cached !== undefined && cached.ffmpeg !== undefined && cached.ffprobe !== undefined) return cached
+    cached = { ffmpeg: lookup('ffmpeg'), ffprobe: lookup('ffprobe') }
     return cached
+  }
+  const dropTools = (): void => { cached = undefined }
+  /**
+   * Run one tool, treating "the binary no longer starts" as a missing tool.
+   *
+   * That is what an uninstalled ffmpeg looks like when the path was cached: spawn
+   * fails with ENOENT. Reporting it as a media-tools problem (and forgetting the
+   * stale path) is both honest and self-healing.
+   */
+  const runTool = async (command: string, args: readonly string[], timeoutMs: number): Promise<ProcessResult> => {
+    try {
+      return await runProcess(command, args, { timeoutMs })
+    } catch (error) {
+      dropTools()
+      throw new ClipBgmError('bgm-tools-missing', `媒体工具无法启动（${path.basename(command)}）：${error instanceof Error ? error.message : String(error)}`)
+    }
   }
   const requireTools = (): Required<ToolPair> => {
     const found = locate()
@@ -403,9 +439,7 @@ export function createClipBgmMixer(): ClipBgmMixer {
   }
   /** Measure a produced file: duration and whether it really has audio. */
   const inspectOutput = async (ffprobe: string, filePath: string): Promise<{ duration?: number; hasAudio: boolean }> => {
-    const result = await runProcess(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', filePath], {
-      timeoutMs: PROBE_TIMEOUT_MS,
-    }).catch(() => undefined)
+    const result = await runTool(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', filePath], PROBE_TIMEOUT_MS).catch(() => undefined)
     if (result === undefined || result.code !== 0) return { hasAudio: false }
     try {
       const probe = parseProbeJson(result.stdout)
@@ -417,9 +451,7 @@ export function createClipBgmMixer(): ClipBgmMixer {
 
   /** Container duration of one local file, or undefined when it cannot be read. */
   const durationOf = async (ffprobe: string, filePath: string): Promise<number | undefined> => {
-    const result = await runProcess(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-print_format', 'json', filePath], {
-      timeoutMs: PROBE_TIMEOUT_MS,
-    })
+    const result = await runTool(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-print_format', 'json', filePath], PROBE_TIMEOUT_MS)
     if (result.code !== 0) return undefined
     const parsed = ((): unknown => {
       try { return JSON.parse(result.stdout) } catch { return undefined }
@@ -446,9 +478,7 @@ export function createClipBgmMixer(): ClipBgmMixer {
       // from our own stores, and it must not be skippable by a failed lookup.
       const path = await resolveServedClip(url)
       if (path === undefined) throw new ClipBgmError('video-unresolvable', '这条视频的本地文件已不在，可能已被删除')
-      const result = await runProcess(found.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', path], {
-        timeoutMs: PROBE_TIMEOUT_MS,
-      })
+      const result = await runTool(found.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', path], PROBE_TIMEOUT_MS)
       if (result.code !== 0) throw new ClipBgmError('bgm-probe-failed', `ffprobe 退出码 ${result.code}：${tail(result.stderr)}`)
       return { path, probe: parseProbeJson(result.stdout) }
     },
@@ -466,10 +496,10 @@ export function createClipBgmMixer(): ClipBgmMixer {
       const dir = await fs.mkdtemp(path.join(tmpdir(), 'dsh-bgm-'))
       const outputPath = path.join(dir, 'scored.mp4')
       try {
-        const runOnce = async (limiter: BgmLimiter) => await runProcess(
+        const runOnce = async (limiter: BgmLimiter) => await runTool(
           ffmpeg,
           buildBgmMixArgs({ videoPath: input.videoPath, musicPath: input.musicPath, outputPath, plan: input.plan, limiter }),
-          { timeoutMs: MIX_TIMEOUT_MS },
+          MIX_TIMEOUT_MS,
         )
         let result = await runOnce('alimiter')
         // `alimiter` is not in every ffmpeg build. Retry exactly once, and only

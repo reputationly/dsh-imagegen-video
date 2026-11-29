@@ -296,6 +296,31 @@ await check('B12 every refusal is a distinguishable code and writes nothing', as
   assert.equal((await host.listVideoHistory()).length, before, 'no refusal wrote a clip')
 })
 
+await check('B13 a tool installed after start is picked up, and a dead path heals', async () => {
+  let installed = false
+  const mixer = host.createClipBgmMixer({ lookup: name => installed ? `/usr/bin/${name}` : undefined })
+  assert.equal(mixer.available(), false, 'nothing resolved yet')
+  installed = true
+  assert.equal(mixer.available(), true, 'the next look sees the newly installed tool, without a restart')
+  // A COMPLETE pair stays cached: that is the steady state, and re-stat-ing the
+  // filesystem on every mix would be noise.
+  installed = false
+  assert.equal(mixer.available(), true, 'a complete pair stays cached')
+
+  // The other direction: a cached path that no longer launches. The spawn failure
+  // must read as "the tools are gone", not as a probe bug.
+  const [clip] = await host.appendVideoHistory({
+    id: 'bgm-tool-clip', createdAt: Date.now(), mode: 'text', model: 'smoke-fixture',
+    prompt: 'tool check', aspectRatio: '16:9', resolution: '640x360', seconds: 1,
+    files: [{ bytes: MP4, mime: 'video/mp4', duration: 1 }],
+  })
+  const broken = host.createClipBgmMixer({ lookup: () => '/nonexistent/ffprobe' })
+  assert.equal(broken.available(), true, 'a lookup hit is trusted')
+  const failure = await broken.probe(clip.videos[0].url).then(() => undefined, error => error)
+  assert.equal(failure?.code, 'bgm-tools-missing', 'a binary that will not start is a tool problem')
+  await host.removeVideoHistory(clip.id)
+})
+
 rmSync(dataRoot, { recursive: true, force: true })
 
 for (const row of results) console.log(row)
