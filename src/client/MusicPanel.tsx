@@ -44,15 +44,6 @@ function statusLabel(status: MusicTaskSummary['status']): string {
   return tt('music.status.failed')
 }
 
-function routeReason(model: string, precise: boolean, play: MusicPlay, coverMode: 'fast' | 'scored', instrumental: boolean): string {
-  if (play === 'cover') return coverMode === 'scored' ? tt('music.route.coverScored') : tt('music.route.coverFast')
-  if (play === 'score') return tt('music.route.score')
-  if (play === 'instrumental' || instrumental) return tt('music.route.instrumental')
-  if (model === 'minimax-music3') return tt('music.route.master')
-  if (model === 'ace-step') return precise ? tt('music.route.precise') : tt('music.route.cover')
-  return tt('music.route.standard')
-}
-
 function playTitle(play: MusicPlay): string {
   if (play === 'instrumental') return tt('music.title.instrumental')
   if (play === 'cover') return tt('music.title.cover')
@@ -79,6 +70,20 @@ function submitLabel(play: MusicPlay, price: string): string {
   if (play === 'cover') return tt('music.submit.cover', { price })
   if (play === 'score') return tt('music.submit.score', { price })
   return tt('music.submit', { price })
+}
+
+
+function audioDownloadName(title: string): string {
+  const stem = title.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').slice(0, 80) || 'music'
+  return `${stem}.mp3`
+}
+
+type NativeFileSaver = {
+  save(request: { url: string; name?: string; mediaType?: string; mode: 'download' | 'saveAs' }): Promise<{ status: 'cancelled' | 'requested' } | { status: 'saved'; path: string }>
+}
+
+function nativeFileSaver(): NativeFileSaver | undefined {
+  return (window as Window & { dshDesktop?: { fileActions?: NativeFileSaver } }).dshDesktop?.fileActions
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -379,6 +384,32 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     setOriginalAbc(request.abc ?? '')
     setError(null)
   }
+  const downloadAudio = async (url: string | undefined, title: string): Promise<void> => {
+    if (url === undefined) return
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      const name = audioDownloadName(title)
+      const native = nativeFileSaver()
+      try {
+        if (native !== undefined) {
+          await native.save({ url: objectUrl, name, mediaType: blob.type || 'audio/mpeg', mode: 'download' })
+        } else {
+          const anchor = document.createElement('a')
+          anchor.href = objectUrl
+          anchor.download = name
+          anchor.click()
+        }
+      } finally {
+        window.setTimeout(() => { URL.revokeObjectURL(objectUrl) }, 60_000)
+      }
+    } catch (cause) {
+      setError(errorMessage(cause))
+    }
+  }
+
   const removeEntry = async (id: string): Promise<void> => {
     try { setHistory(await api.musicHistoryRemove(id)) } catch (cause) { setError(errorMessage(cause)) }
   }
@@ -471,7 +502,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             </div>
           ) : null}
 
-          {play !== 'instrumental' ? (
+          {play === 'song' ? (
           <div className={css.field}>
             <div className={css.labelRow}>
               <label className={css.label} htmlFor="music-lyrics">{tt('music.lyrics.label')}</label>
@@ -486,7 +517,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               {lyrics.trim() === '' ? null : <span className={css.units} data-over={route.model === 'music2' && units > MUSIC2_LYRIC_UNITS_MAX ? 'true' : undefined}>{tt('music.lyrics.units', { count: units, max: MUSIC2_LYRIC_UNITS_MAX })}</span>}
             </div>
             {route.model === 'music2' && units > MUSIC2_LYRIC_UNITS_MAX ? <div className={css.warning}>{tt('music.lyrics.tooLong', { max: MUSIC2_LYRIC_UNITS_MAX })}</div> : null}
-            {play === 'cover' && lyrics.trim() === '' ? <div className={css.hint}>{tt('music.cover.emptyLyricsHint')}</div> : null}
           </div>
           ) : null}
 
@@ -550,11 +580,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             <div className={`${css.hint} ${css.hintSpaced}`}>{precisionAllowed ? (tier === 'master' ? tt('music.masterAdvancedHint') : tt('music.advancedHint')) : tt('music.advancedHiddenHint')}</div>
           </details>
 
-          <div className={css.priceBox} role="status">
-            <span className={css.priceLine}>{tt('music.price.estimated', { price: formatPriceCny(route.priceCny) })}</span>
-            <span className={css.priceReason}>{routeReason(route.model, route.precise, play, coverMode, instrumental)}</span>
-          </div>
-
           {notice !== null ? <div className={css.notice} role="status">{notice}</div> : null}
           {error !== null ? <div className={css.error} role="alert">{error}</div> : null}
         </div>
@@ -576,7 +601,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               <div className={css.taskMeta}>
                 <span>{liveTask.status === 'queued' ? tt('music.stage.queued') : liveTask.status === 'running' ? tt('music.stage.polling') : tt('music.stage.finished')}</span>
                 <span>{tt('music.elapsed', { seconds: elapsedSeconds(liveTask, now) })}</span>
-                {liveTask.request.priceCny === undefined ? null : <span>{formatPriceCny(liveTask.request.priceCny)}</span>}
               </div>
               {liveTask.status === 'failed' ? <div className={`${css.error} ${css.spacedTop}`}>{liveTask.error ?? tt('music.status.failed')}</div> : <div className={css.progressTrack}><div className={css.progressBar} /></div>}
               <div className={css.taskActions}>
@@ -603,7 +627,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               <div className={`${css.warning} ${css.spacedTop}`}>{tt('music.task.unsavedHint')}{unsavedCompletedTask.resultHistoryError === undefined ? '' : ` ${unsavedCompletedTask.resultHistoryError}`}</div>
               <audio controls preload="metadata" src={unsavedCompletedTask.resultAudio?.url} className={css.unsavedAudio} />
               <div className={css.taskActions}>
-                <a className={css.smallButton} href={unsavedCompletedTask.resultAudio?.url} download>{tt('music.download')}</a>
+                <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(unsavedCompletedTask.resultAudio?.url, tt('music.task.unsavedTitle')) }}>{tt('music.download')}</button>
               </div>
             </div>
           ) : null}
@@ -614,9 +638,14 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <div>
                   <div className={css.heroKicker}>{tt('music.nowPlaying')}</div>
                   <h2 className={css.heroTitle}>{selected.title}</h2>
-                  <div className={css.heroMeta}>{formatTime(selected.createdAt)}{selected.priceCny === undefined ? '' : ` · ${formatPriceCny(selected.priceCny)}`}</div>
+                  <div className={css.heroMeta}>{formatTime(selected.createdAt)}</div>
                 </div>
                 {selected.audios[0] !== undefined ? <audio controls preload="metadata" src={selected.audios[0].url} /> : null}
+                <div className={css.heroActions}>
+                  {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(selected.audios[0]?.url, selected.title) }}>{tt('music.download')}</button> : null}
+                  {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(selected) }}>{tt('music.cover.useEntry')}</button> : null}
+                  {selected.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button> : null}
+                </div>
               </div>
               {selected.lyrics === undefined ? null : (
                 <details className={css.detailCard} open>
@@ -663,14 +692,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <h2 className={css.heroTitle}>{tt('music.empty.title')}</h2>
                 <div className={css.emptyText}>{tt('music.empty.hint')}</div>
               </div>
-              <div className={css.guideGrid} aria-label={tt('music.empty.guide')}>
-                {(['one', 'two', 'three'] as const).map(step => (
-                  <div key={step} className={css.guideCard}>
-                    <span className={css.guideStep}>{tt(`music.empty.step.${step}`)}</span>
-                    <span className={css.guideText}>{tt(`music.empty.step.${step}.text`)}</span>
-                  </div>
-                ))}
-              </div>
             </>
           )}
         </div>
@@ -686,12 +707,10 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <button type="button" className={css.historyName} onClick={() => { setSelectedId(entry.id) }}>{entry.title}</button>
                 <div className={css.historyMeta}>
                   <span>{formatTime(entry.createdAt)}</span>
-                  {entry.priceCny === undefined ? null : <span>{formatPriceCny(entry.priceCny)}</span>}
                   {entry.scoreAbc === undefined ? null : <span>{tt('music.hasScore')}</span>}
                 </div>
-                {entry.audios[0] !== undefined ? <audio controls preload="none" src={entry.audios[0].url} /> : null}
                 <div className={css.historyActions}>
-                  {entry.audios[0] !== undefined ? <a className={css.smallButton} href={entry.audios[0].url} download>{tt('music.download')}</a> : null}
+                  {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(entry.audios[0]?.url, entry.title) }}>{tt('music.download')}</button> : null}
                   {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(entry) }}>{tt('music.cover.useEntry')}</button> : null}
                   {entry.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(entry) }}>{tt('music.scoreEdit')}</button> : null}
                   <button type="button" className={css.smallButton} onClick={() => { void removeEntry(entry.id) }}>{tt('music.delete')}</button>

@@ -3631,19 +3631,19 @@ export function ImageGenPanel(props: {
           >
             {tt('chat.toggle')}
           </Button>
-          {/* A state readout, not a control. It was a <button> that did nothing
-              when pressed (cursor: default, no handler, no popup), which is the
-              worst kind of affordance: it looks clickable and answers nothing. */}
-          <span
-            role="status"
-            aria-live="polite"
-            className={css.connectionStatus}
-            data-connected={connected ? 'true' : 'false'}
-            aria-label={tt(connected ? 'connection.connected' : 'connection.disconnected')}
-          >
-            <span className={css.connectionDot} aria-hidden="true" />
-            {tt(connected ? 'connection.connected' : 'connection.disconnected')}
-          </span>
+          {/* Connection is silent while healthy; only a failure needs space in the header. */}
+          {connected ? null : (
+            <span
+              role="status"
+              aria-live="polite"
+              className={css.connectionStatus}
+              data-connected="false"
+              aria-label={tt('connection.disconnected')}
+            >
+              <span className={css.connectionDot} aria-hidden="true" />
+              {tt('connection.disconnected')}
+            </span>
+          )}
         </span>
       </header>
 
