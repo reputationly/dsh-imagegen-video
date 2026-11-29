@@ -721,13 +721,14 @@ type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'o
 /**
  * What the panel hands the canvas when the user asks to add something.
  *
- * Images are imported by COPY (the host writes them into the canvas asset
- * store); a clip is imported BY REFERENCE (its served URL), because copying a
- * clip would duplicate tens of megabytes per node.
+ * Images and audio are imported by COPY (the host writes them into the canvas
+ * asset store); a clip is imported BY REFERENCE (its served URL), because copying
+ * a clip would duplicate tens of megabytes per node.
  */
 type CanvasImportRequest =
   | { source: 'history' | 'gallery'; entryId: string; imageIndex: number }
-  | { source: 'video'; url: string; mime: string; duration?: number; title?: string }
+  | { source: 'music'; entryId: string }
+  | { source: 'video'; url: string; mime: string; duration?: number; title?: string; canvasId?: string }
 
 type GalleryFilter = string
 type ComparisonSession = { taskIds: string[]; prompt: string; comparisonId: string }
@@ -1071,6 +1072,17 @@ export function ImageGenPanel(props: {
     setCanvasImportRequest({ source, entryId, imageIndex })
     setWorkspace('canvas')
   }
+  /**
+   * Put one music history entry on the canvas.
+   *
+   * The host copies the bytes into the canvas asset store (the music history has
+   * a 30-entry retention cap, and a canvas must not lose its audio because of it),
+   * so the request only carries the entry id.
+   */
+  const addMusicToCanvas = useCallback((entryId: string): void => {
+    setCanvasImportRequest({ source: 'music', entryId })
+    setWorkspace('canvas')
+  }, [])
   const [prompt, setPrompt] = useState('')
   const [size, setSize] = useState<string>('auto')
   const [quality, setQuality] = useState<string>('auto')
@@ -4318,7 +4330,7 @@ export function ImageGenPanel(props: {
 
           {/* ------------------------------------------------------ music studio */}
           {workspace === 'music' ? (
-            <MusicPanel api={api} active={active && workspace === 'music'} />
+            <MusicPanel api={api} active={active && workspace === 'music'} onAddToCanvas={addMusicToCanvas} />
           ) : null}
 
           {/* -------------------------------------------------- video studio */}

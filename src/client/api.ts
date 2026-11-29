@@ -255,6 +255,17 @@ export class ImageGenApi {
   }
 
   /**
+   * Copy one music history entry's first audio into the canvas asset library.
+   *
+   * The host does the copying, so the bytes never travel through the browser as
+   * base64 and the resulting node references a content-addressed canvas asset.
+   */
+  async musicCanvasImport(entryId: string): Promise<CanvasAssetRef> {
+    const response = await fetch(MUSIC_API.canvasImport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId }) })
+    return (await readEnvelope<{ ok: true; asset: CanvasAssetRef }>(response)).asset
+  }
+
+  /**
    * Preview the director plan for a request without rendering it.
    *
    * Runs the same planning code the submit path runs, so what the user sees

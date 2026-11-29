@@ -296,6 +296,91 @@ await check('M7 the music UI hides models and exposes the agreed creation flow',
   assert.equal(/music2|ace-step|minimax-music3/i.test(visibleMusicCopy), false, 'user-facing copy never names the hidden engines')
 })
 
+await check('M8 one history entry copies its audio into the canvas asset library', async () => {
+  const filePath = join(dataRoot, 'entry-a-0.mp3')
+  writeFileSync(filePath, MP3)
+  const entry = {
+    id: 'entry-a',
+    createdAt: Date.now(),
+    title: '晚风',
+    play: 'song',
+    prompt: '温柔中文流行',
+    audios: [{ url: '/api/dsh-imagegen/music/file/entry-a-0.mp3', mime: 'audio/mpeg', bytes: MP3.length }],
+  }
+  const musicWith = audios => ({
+    list: async () => [{ ...entry, audios }],
+    remove: async () => undefined,
+    clear: async () => [],
+    readFile: async file => file === 'entry-a-0.mp3' ? { path: filePath, size: MP3.length, mime: 'audio/mpeg' } : undefined,
+  })
+  const calls = []
+  const canvas = {
+    putFile: async input => {
+      calls.push(input)
+      return {
+        assetId: 'asset-1',
+        url: '/api/dsh-imagegen/canvas/asset/asset-1',
+        mime: input.mime,
+        bytes: input.data.byteLength,
+        width: 0,
+        height: 0,
+        kind: 'file',
+        name: input.name,
+        origin: input.origin,
+        originId: input.originId,
+      }
+    },
+  }
+  const post = async (deps, payload) => {
+    const routes = host.makeRoutes({
+      settings: { describe: () => [], mutate: async () => {}, writable: true },
+      music: deps.music ?? musicWith(entry.audios),
+      ...deps.canvas === undefined ? {} : { canvas: deps.canvas },
+    })
+    const route = routes.find(row => row.kind === 'exact' && row.path === '/api/dsh-imagegen/music/canvas-import')
+    assert.notEqual(route, undefined, 'the canvas-import route exists')
+    const server = createServer((req, res) => { void route.handler(req, res) })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dsh-imagegen/music/canvas-import`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      return await response.json()
+    } finally {
+      await new Promise(resolve => server.close(resolve))
+    }
+  }
+
+  const ok = await post({ canvas }, { entryId: 'entry-a' })
+  assert.equal(ok.ok, true, 'a known entry imports')
+  assert.equal(calls.length, 1, 'exactly one file reaches the canvas store')
+  assert.equal(calls[0].mime, 'audio/mpeg', 'the MIME comes from the bytes on disk, not the request')
+  assert.equal(calls[0].origin, 'generated')
+  assert.equal(calls[0].originId, 'entry-a')
+  assert.equal(calls[0].name, '晚风.mp3', 'the asset keeps a real audio suffix')
+  assert.equal(Buffer.from(calls[0].data).length, MP3.length)
+  assert.equal(ok.asset.kind, 'file')
+  assert.equal(ok.asset.name, '晚风.mp3')
+
+  const unsupported = await post({ canvas: {} }, { entryId: 'entry-a' })
+  assert.equal(unsupported.code, 'canvas-files-unsupported', 'a backend without file assets refuses by name')
+  assert.equal(calls.length, 1, 'nothing is copied when the backend cannot store it')
+
+  const missingEntry = await post({ canvas }, { entryId: 'nope' })
+  assert.equal(missingEntry.code, 'music-not-found')
+
+  const noAudio = await post({ canvas, music: musicWith([]) }, { entryId: 'entry-a' })
+  assert.equal(noAudio.code, 'music-audio-missing', 'an entry without audio is reported, not crashed on')
+
+  const goneFile = await post({
+    canvas,
+    music: { ...musicWith(entry.audios), readFile: async () => undefined },
+  }, { entryId: 'entry-a' })
+  assert.equal(goneFile.code, 'music-audio-missing', 'a pruned file is reported as missing audio')
+})
+
 rmSync(dataRoot, { recursive: true, force: true })
 
 for (const row of results) console.log(row)

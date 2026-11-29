@@ -24,6 +24,13 @@ function elapsedSeconds(task: MusicTaskSummary, now: number): number {
 interface MusicPanelProps {
   api: ImageGenApi
   active?: boolean
+  /**
+   * Put one history entry's audio on the canvas.
+   *
+   * The host copies the bytes into the canvas asset library; the music history
+   * keeps only 30 entries, so a canvas must not depend on it still being there.
+   */
+  onAddToCanvas?: (entryId: string) => void
 }
 
 function numericInput(value: string): number | undefined {
@@ -97,7 +104,7 @@ function validateAbcText(value: string): string | undefined {
   return undefined
 }
 
-export function MusicPanel({ api, active = true }: MusicPanelProps) {
+export function MusicPanel({ api, active = true, onAddToCanvas }: MusicPanelProps) {
   const [play, setPlay] = useState<MusicPlay>('song')
   const [tier, setTier] = useState<MusicTier>('standard')
   const [prompt, setPrompt] = useState('')
@@ -618,6 +625,11 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 </div>
                 {selected.audios[0] !== undefined ? <audio controls preload="metadata" src={selected.audios[0].url} /> : null}
               </div>
+              <div className={css.historyActions}>
+                {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? (
+                  <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(selected.id) }}>{tt('music.canvas.add')}</button>
+                ) : null}
+              </div>
               {selected.lyrics === undefined ? null : (
                 <details className={css.detailCard} open>
                   <summary>{tt('music.lyrics.detail')}</summary>
@@ -693,6 +705,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <div className={css.historyActions}>
                   {entry.audios[0] !== undefined ? <a className={css.smallButton} href={entry.audios[0].url} download>{tt('music.download')}</a> : null}
                   {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(entry) }}>{tt('music.cover.useEntry')}</button> : null}
+                  {onAddToCanvas !== undefined && entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(entry.id) }}>{tt('music.canvas.add')}</button> : null}
                   {entry.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(entry) }}>{tt('music.scoreEdit')}</button> : null}
                   <button type="button" className={css.smallButton} onClick={() => { void removeEntry(entry.id) }}>{tt('music.delete')}</button>
                 </div>

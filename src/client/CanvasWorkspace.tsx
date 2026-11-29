@@ -321,7 +321,8 @@ interface CanvasWorkspaceProps {
    */
   importRequest?: (
     | { source: 'history' | 'gallery'; entryId: string; imageIndex: number }
-    | { source: 'video'; url: string; mime: string; duration?: number; title?: string }
+    | { source: 'music'; entryId: string }
+    | { source: 'video'; url: string; mime: string; duration?: number; title?: string; canvasId?: string }
   )
   onImportRequestHandled?: () => void
   /**
@@ -5166,6 +5167,18 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     if (importRequest.source === 'video') {
       const key = `video:${importRequest.url}`
       if (processedImport.current === key) return
+      // A clip that came from a canvas must land on THAT canvas. Hold the
+      // request until the open effect has switched to it, and give up loudly
+      // when it is gone rather than dropping the clip onto whatever is open.
+      const targetCanvasId = importRequest.canvasId ?? ''
+      if (targetCanvasId !== '' && document.id !== targetCanvasId) {
+        const exists = projects.some(project => project.id === targetCanvasId)
+        if (exists) return
+        processedImport.current = key
+        onImportRequestHandled?.()
+        setNotice(tt('canvas.importTargetMissing'))
+        return
+      }
       processedImport.current = key
       // Reference the clip: build a video node pointing at the served URL. No
       // bytes are copied, so adding the same clip twice is cheap.
@@ -5176,6 +5189,24 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
         ...importRequest.title === undefined || importRequest.title === '' ? {} : { title: importRequest.title },
       })
       onImportRequestHandled?.()
+      return
+    }
+    if (importRequest.source === 'music') {
+      const key = `music:${importRequest.entryId}`
+      if (processedImport.current === key) return
+      processedImport.current = key
+      // The host copies the audio into the canvas asset store, so this branch
+      // never carries bytes: it gets back the same `CanvasAssetRef` shape an
+      // uploaded file would produce, and places it as an ordinary file node.
+      void (async () => {
+        const asset = await api.musicCanvasImport(importRequest.entryId)
+        placeNewNode(createFileNode(asset))
+        setNotice(tt('canvas.musicAdded'))
+        onImportRequestHandled?.()
+      })().catch(caught => {
+        setError(caught instanceof Error ? caught.message : String(caught))
+        onImportRequestHandled?.()
+      })
       return
     }
     const requestKey = `${importRequest.source}:${importRequest.entryId}:${importRequest.imageIndex}`
@@ -5198,7 +5229,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       setError(caught instanceof Error ? caught.message : String(caught))
       onImportRequestHandled?.()
     })
-  }, [addAssets, addClipNode, api, document, gallery, history, importRequest, onImportRequestHandled])
+  }, [addAssets, addClipNode, api, createFileNode, document, gallery, history, importRequest, onImportRequestHandled, placeNewNode, projects, tt])
 
   // -------------------------------------------------------------- loading
 

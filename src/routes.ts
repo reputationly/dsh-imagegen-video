@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createReadStream } from 'node:fs'
 import type { ReadStream } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { mkdir as fsMkdir, stat as fsStat } from 'node:fs/promises'
+import { mkdir as fsMkdir, readFile as fsReadFile, stat as fsStat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -843,8 +843,33 @@ function imageFileFrom(rawUrl: string | undefined, basePath: string, allowUrlRef
   return file
 }
 
-/** Parse the durable image reference carried by an Agent tool-result view. */
-function agentImageRefFrom(rawUrl: string | undefined): ImageAttachmentRef | undefined {
+/** Audio container suffixes for the MIME types the music store writes. */
+const AUDIO_SUFFIX_BY_MIME: Record<string, string> = {
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/flac': '.flac',
+  'audio/ogg': '.ogg',
+  'audio/aac': '.aac',
+  'audio/mp4': '.m4a',
+}
+
+/**
+ * File name for the canvas asset made from one music history entry.
+ *
+ * The suffix must be right so the user recognises what they downloaded, but it
+ * is only a label: the asset's own extension comes from `putFile`'s MIME table,
+ * and the name is sanitized there by `safeFileName`. Falling back to `.mp3`
+ * matters because a bare name would make the download look like a document.
+ */
+function musicAssetName(entry: MusicHistoryEntry, audio: MusicHistoryEntry['audios'][number] | undefined, mime: string): string {
+  const fromUrl = audio === undefined ? '' : path.extname((audio.url.split('?')[0] ?? '').trim())
+  const suffix = fromUrl !== '' ? fromUrl : (AUDIO_SUFFIX_BY_MIME[baseMime(mime)] ?? '.mp3')
+  const title = entry.title.trim() !== '' ? entry.title.trim() : entry.id
+  return `${title}${suffix}`
+}
+
+/** Parse the durable image reference carried by an Agent tool-result view. */function agentImageRefFrom(rawUrl: string | undefined): ImageAttachmentRef | undefined {
   if (rawUrl === undefined) return undefined
   let url: URL
   try {
@@ -3099,6 +3124,59 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     {
       kind: 'prefix', path: MUSIC_API.file,
       handler: (req, res) => serveClip(req, res, MUSIC_API.file, music.readFile),
+    },
+    // ------------------------------------------------- music → canvas assets
+    {
+      kind: 'exact', path: MUSIC_API.canvasImport,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        // Same rule as the canvas file upload: a backend without file assets can
+        // never store audio, so the ask is refused by name instead of silently
+        // copying something into a place the canvas bundle cannot follow.
+        if (canvas.putFile === undefined) {
+          writeJson(res, 200, { ok: false, code: 'canvas-files-unsupported', message: '当前画布后端不支持文件资产' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const entryId = typeof body?.entryId === 'string' ? body.entryId.trim() : ''
+        if (entryId === '') {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: '缺少音乐作品 id' })
+          return
+        }
+        let entry: MusicHistoryEntry | undefined
+        try {
+          entry = (await music.list()).find(row => row.id === entryId)
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) })
+          return
+        }
+        if (entry === undefined) {
+          writeJson(res, 200, { ok: false, code: 'music-not-found', message: '这条音乐作品已不在历史里：可能已被删除或淘汰' })
+          return
+        }
+        const audio = entry.audios[0]
+        const file = audio === undefined ? undefined : imageFileFrom(audio.url, MUSIC_API.file)
+        const found = file === undefined ? undefined : await music.readFile(file)
+        if (found === undefined) {
+          writeJson(res, 200, { ok: false, code: 'music-audio-missing', message: '这条音乐作品的音频文件已不在本地' })
+          return
+        }
+        try {
+          const data = await fsReadFile(found.path)
+          const asset = await canvas.putFile({
+            data,
+            // The MIME comes from the bytes on disk, never from the request: the
+            // browser has no way to know what the provider actually returned.
+            mime: found.mime,
+            name: musicAssetName(entry, audio, found.mime),
+            origin: 'generated',
+            originId: entry.id,
+          })
+          writeJson(res, 200, { ok: true, asset })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'canvas-file-failed', message: messageOf(error) })
+        }
+      },
     },
     // ------------------------------------------------ video history (metadata)
     {

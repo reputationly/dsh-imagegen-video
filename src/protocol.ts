@@ -329,6 +329,15 @@ export const MUSIC_API = {
   historyRemove: '/api/dsh-imagegen/music/history/remove',
   historyClear: '/api/dsh-imagegen/music/history/clear',
   file: '/api/dsh-imagegen/music/file',
+  /**
+   * Copy one history entry's first audio into the canvas asset library.
+   *
+   * Not a reference to `music/file/...`: canvas assets are content-addressed,
+   * travel with a canvas bundle, and survive the music history's retention cap.
+   */
+  canvasImport: '/api/dsh-imagegen/music/canvas-import',
+  /** Mix a generated score onto the video it was written for, locally and for free. */
+  mixVideo: '/api/dsh-imagegen/music/mix-video',
 } as const
 
 /**
