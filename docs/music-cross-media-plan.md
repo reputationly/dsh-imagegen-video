@@ -741,6 +741,12 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 
 ## 10. 实施记录（1.35.0-suanli.3）
 
+### 10.0 验收结论
+
+> **N1–N3 工程实现验收通过；真实 ¥0.8 ACE-Step video-bgm 网关验收未做。**
+
+验收覆盖：音乐放进画布、版本链、画布视频进 video-bgm、付费前预检（工具齐备性 + 实测时长 + 编码闸门）、ACE-Step 请求形状、`targetVideo` 在 pending/重启/历史里的持久化、本地混音与替换、产物回视频历史与原画布、交互回归、打包闸门。**未覆盖**：真实 ACE-Step 对 5s/9s/300s 整数目标的实际贴合度、真实扣费链路的端到端结果、HEVC 成片在各浏览器平台的可播放性。
+
 ### 10.1 提交
 
 | Slice | commit | 内容 |
@@ -772,6 +778,7 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 | `node scripts/smoke-bgm.mjs` | 12 项通过（argv 逐项断言 + 注入假 mixer 的路由检查） |
 | `node scripts/smoke-panel-interactions.mjs` | P0–P13 + M1–M5 全通过 |
 | `pnpm test` | 全量通过（879 个 PASS，0 FAIL；含 `smoke-panel-interactions` 的 P0–P13 + M1–M5） |
+| `node scripts/verify-pack.mjs` | 通过；产物 `q253595422-dsh-imagegen-video-1.35.0-suanli.3.tgz`，`package.json` 与 `PLUGIN_VERSION` 一致、发行说明在包内 |
 | 真实 ffmpeg（本机 8.1.2，额外验证，非必跑） | 3s 有声视频 `mix` → 3.00s / 640×360 / h264+aac；2.4s 竖屏 `replace` → 2.40s / 360×640；1s 配乐循环填满 3s |
 
 **没有做真实付款验收**：没有跑 ¥0.8 的 video-bgm 真实生成。上游 body 形状由 M11 断言（`t2m` + `audio_duration` + 无歌词无参考音频），但"ACE-Step 对整数目标时长的实际贴合度"仍只有历史证据。
@@ -782,4 +789,5 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 2. **`mode: 'compose'` 的显示债务**：合成产物在视频历史与画布徽标里显示「拼接合成」（§3 第 11 条）。
 3. **300 秒边界**：拒绝阈值按 ffprobe 实测，`>300` 才拒；正好 300s 的视频会生成 300s 配乐，ACE-Step 侧是否有隐性上限未验证。
 4. **未做自由配对**：合成只能对"这条配乐当初为哪段视频写的"生效（§3 第 10 条），这是范围决定。
-5. **两处已识别、未做的硬化**：①「目标画布已被删除」只有实现和提示，没有测试打到那条分支（`CanvasWorkspace` 的 `projects` 判空 + `canvas.importTargetMissing`）；②画布上由竖屏片段生成的视频节点沿用的是横屏节点外形（`addClipNode` 的固定 footprint），节点框与画面比例不一致，属于观感问题而非功能缺失。
+5. **工具的查找结果是缓存的**（`createClipBgmMixer` 与 `createClipComposer` 同款）：宿主运行期间刚装上或卸掉 ffmpeg/ffprobe，要等下一次构造（通常是一次宿主重启）才会重新判断。失败方向是安全的——预检会把"以为有、其实刚没了"的场景挡在 `bgm-encode-failed`，不会悄悄收钱；但提示语可能说"工具在"。
+6. **两处已识别、未做的硬化**：①「目标画布已被删除」只有实现和提示，没有测试打到那条分支（`CanvasWorkspace` 的 `projects` 判空 + `canvas.importTargetMissing`）；②画布上由竖屏片段生成的视频节点沿用的是横屏节点外形（`addClipNode` 的固定 footprint），节点框与画面比例不一致，属于观感问题而非功能缺失。
