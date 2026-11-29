@@ -639,6 +639,43 @@ await check('M11 a video score is measured before it is queued, and refuses for 
   }
 })
 
+await check('M12 a 200 that is really a web page is refused, not stored as music', async () => {
+  // A gateway answered with HTML (wrong base URL, or a login page): the download
+  // is "successful" and the bytes are not audio. Storing them would spend the
+  // money and leave the user with a player that plays silence.
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (req.method === 'POST' && url.pathname === '/v1/videos') {
+      req.resume()
+      req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: 'html-task', status: 'queued' })) })
+      return
+    }
+    if (url.pathname === '/v1/videos/html-task') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ id: 'html-task', status: 'succeeded', metadata: { url: `http://127.0.0.1:${server.address().port}/portal`, duration: 30 } }))
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end('<!doctype html><html><body>请先登录</body></html>')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const runtime = new host.ImageGenerationRuntime(() => ({
+      channels: [{ id: 'default', preset: '', name: 'MusicChannel', apiUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'sk-test', apiUrlFull: false, models: [], videoModels: [] }],
+      defaultChannelId: 'default',
+    }))
+    await host.clearMusicHistory()
+    const failure = await runtime.runMusic({ play: 'song', tier: 'standard', prompt: '被网页顶替的音频', lyrics: '[Verse]\nla' })
+      .then(() => undefined, error => error)
+    assert.notEqual(failure, undefined, 'an HTML body is a failure, not a track')
+    assert.equal(failure.code, 'not-audio', `expected not-audio, got ${failure?.code}: ${failure?.message}`)
+    assert.match(failure.message, /不是音频文件/)
+    assert.equal((await host.listMusicHistory()).length, 0, 'nothing is persisted for a non-audio body')
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
 rmSync(dataRoot, { recursive: true, force: true })
 
 for (const row of results) console.log(row)

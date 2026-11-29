@@ -121,22 +121,57 @@ MusicPanel 结果区「保留原声合成 / 替换原声合成」
 
 | 文件 | 覆盖 |
 |---|---|
-| `scripts/smoke-music.mjs` | M8 画布导入、M9 版本链、M10 pending 往返（含 `targetVideo`）、M11 付费前预检与 retry 重测 |
+| `scripts/smoke-music.mjs` | M8 画布导入、M9 版本链、M10 pending 往返（含 `targetVideo`）、M11 付费前预检与 retry 重测、M12 200 但实为网页的下载被拒 |
 | `scripts/smoke-bgm.mjs`（新增） | B1–B13：argv 逐项、plan/格式闸门、路由与发布、工具自愈 |
 | `scripts/smoke-panel-interactions.mjs` | M1 放到画布、M2 改谱/改编带来源、M3 两个合成按钮（失败重试/成功回画布）、M4 video-bgm 表单与来源、M5 无模型名、M6 竖屏节点比例、M7 目标画布已删除 |
 
-## 3. 本次复查发现并修掉的问题
+## 3. 主干契约复核（不只到接缝）
 
-**`runTool` 把「超时 / 取消」误报成「工具未安装」。** `runProcess` 的三种拒绝（启动失败、超时、abort）原来被一律映射成 `bgm-tools-missing` 并清空工具缓存——一次 10 分钟超时的合成会被说成"你没装 ffmpeg"，还顺手把好路径忘了。现在只有匹配 `could not start` 才算工具缺失（`isMissingToolFailure`，由 `smoke-bgm` B13 断言超时/取消不匹配）。
+新代码挂在既有主干上。下面这些是**逐行读过**的主干契约，以及它们对新代码的实际约束——只看自己改的那几个函数是看不出这些的。
 
-## 4. 仍然保留的取舍
+### 3.1 音乐引擎 `music-engine.ts`
 
-1. **合成产物的视频 `mode` 仍是 `'compose'`**，所以视频历史/画布徽标显示「拼接合成」。这是早先记下的待定产品命名决定，未擅自改（加 `'bgm'` 字面量 + 3 条 locale 即可）。
-2. **`createClipComposer`（拼接）的工具缓存仍是旧的全量缓存**：运行期装/卸 ffmpeg 要等重启才反映；失败方向安全（不收费），未在本次范围内。
+- 提交 `POST {apiUrl}/videos`，body 由 `musicTaskBody()` 生成：video-bgm 的 `t2m` + `audio_duration` 与我断言的完全同源。
+- 轮询 `GET {apiUrl}/videos/{id}`，5 秒一次，**20 分钟**预算（`POLL_TIMEOUT_MS`），超时是 `poll-timeout`。
+- 历史行里的 `duration` 来自 `durationOf(payload)`（读 `metadata.duration / audio_duration / audioDuration`，可能缺失）——这就是合成侧一律自己 ffprobe 的原因。
+- `emitMusicSubmitted()` 在提交成功那一刻同步发出，**pending 镜像就在这里写**，靠 `signal` 找回本地任务。这解释了为什么 `MusicTaskQueue` 的 `run` 必须把 signal 透传；我第一版测试漏传时，pending 一行都没写，而 M10 正是盯着这一点。
+
+### 3.2 画布资产库 `canvas-store.ts`
+
+- `putFile → putAsset` 是内容寻址：同一段音频导入两次得到同一个 `assetId`，字节只有一份。
+- `sweepAssets()` **只在删除画布时**跑（`remove()` 内），且"任一页面读不出来就整趟放弃"。
+  - 对 N1 的含义：`放到画布` 是"宿主先写资产 → 客户端再放节点 → 自动保存"，这中间若删掉**别的**画布，新资产可能被当成无引用回收。窗口只有一次自动保存那么宽，而且所有资产路径（文件上传、图片导入）都是这个特性——既有行为，记风险不改法。
+- `canvas-bundle` 的引用遍历读 `metadata.asset`，所以音频文件节点能被导出追踪 ✓。
+
+### 3.3 视频库 `video-store.ts` / `gallery-store.ts`
+
+- 文件名白名单正则接受 `prefix-N.ext`，`compose-mx1iss59-vuraoa-0.mp4` 这样的合成产物能直接被 `resolveServedClip` 读回。
+- 路径穿越防护在 store 层（`readVideoFile` / `readGalleryVideo` 各自校验名字），我的路由不自己拼路径。
+- `appendVideoHistory` 落盘后抽海报帧（`extractPoster`），300 秒产物也正常（真实付费跑验证过）。
+
+### 3.4 渠道与凭据 `index.ts` / `gateway-catalog.ts`
+
+- 渠道只有一个来源：宿主网关目录 + 凭据服务；`resolveApiKey` 每次提交现取——真实付费跑走的就是这条路径。
+- **隐藏路由不核对目录里的 `musicModels`**：`routeMusic` 决定 `ace-step`，`runMusic` 只按 channelId 选渠道，不验证部署是否真有音乐能力。本部署目录里有（我查过 `/v1/ov/capabilities`），别的部署会在提交那一刻才失败。既有行为。
+
+### 3.5 本次在主干上修的一处
+
+`downloadAudio()` 原来只看 HTTP 状态与大小上限：网关返回 200 + HTML（错误 base URL、登录页）时会被当成 `.mp3` 落库——钱已经花了，用户拿到一个播放不出声的播放器，合成要到"读不到配乐时长"才炸。视频层本来就有 HTML 误判，音乐层没有。现在 `looksLikeDocument()` 拒绝 `<!doctype / <html / <?xml / {json` 开头的响应，报 `not-audio` 且不落库（`smoke-music` M12）。
+
+## 4. 本次复查发现并修掉的问题（代码层）
+
+1. **`runTool` 把「超时 / 取消」误报成「工具未安装」**：`runProcess` 的三种拒绝（启动失败、超时、abort）原来被一律映射成 `bgm-tools-missing` 并清空工具缓存——一次 10 分钟超时的合成会被说成"你没装 ffmpeg"，还顺手把好路径忘掉。现在只有 `could not start` 才算工具缺失（`isMissingToolFailure`，`smoke-bgm` B13 断言超时/取消不匹配）。
+2. **下载体不做任何校验**（见 3.5）。
+
+## 5. 仍然保留的取舍
+
+1. **合成产物的视频 `mode` 仍是 `'compose'`**，视频历史/画布徽标显示「拼接合成」。早先记下的待定产品命名决定，未擅自改（加 `'bgm'` 字面量 + 3 条 locale 即可）。
+2. **`createClipComposer`（拼接）的工具缓存仍是旧的全量缓存**：运行期装/卸 ffmpeg 要等重启才反映；失败方向安全（不收费）。
 3. **不做自由配对**：合成只对"这条配乐当初为哪段视频写的"生效。
 4. **HEVC 直接拷贝**：允许，但浏览器可播放性取决于平台。
+5. **画布资产回收的窗口**（见 3.2）：既有特性，未改。
 
-## 5. 验证
+## 6. 验证
 
 ```bash
 pnpm typecheck

@@ -237,6 +237,20 @@ function audioMime(contentType: string | null, sourceUrl: string): string {
   return 'audio/mpeg'
 }
 
+/**
+ * Whether the first bytes look like a text document rather than audio.
+ *
+ * Deliberately a deny-list of the shapes a misrouted gateway answers with
+ * (`<!doctype`, `<html`, an XML error, a JSON body) instead of an audio signature
+ * allow-list: a container this file has never heard of must still be storable.
+ * No audio container starts with `<` or `{`, so the false-positive risk is nil.
+ */
+function looksLikeDocument(bytes: Buffer): boolean {
+  const head = bytes.subarray(0, 64).toString('utf8').trimStart().toLowerCase()
+  return head.startsWith('<!doctype') || head.startsWith('<html') || head.startsWith('<head')
+    || head.startsWith('<?xml') || head.startsWith('{') || head.startsWith('[')
+}
+
 async function downloadAudio(sourceUrl: string, upstream: MusicUpstreamConfig, request: MusicGenerateRequest, signal: AbortSignal): Promise<{ bytes: Buffer; mime: string; sourceUrl: string }> {
   const source = new URL(sourceUrl)
   const api = new URL(upstream.apiUrl)
@@ -254,6 +268,16 @@ async function downloadAudio(sourceUrl: string, upstream: MusicUpstreamConfig, r
     if (Number.isFinite(length) && length > MAX_MUSIC_BYTES) throw new MusicGenError('音频超过宿主大小上限', 'too-large')
     const bytes = Buffer.from(await response.arrayBuffer())
     if (bytes.byteLength > MAX_MUSIC_BYTES) throw new MusicGenError('音频超过宿主大小上限', 'too-large')
+    // A wrong API base (or a login/portal page) answers 200 with HTML, and a
+    // gateway error sometimes answers 200 with a JSON body. Storing either as an
+    // .mp3 spends the user's money on a file no player can open: the panel shows a
+    // player that plays silence, and the mix later fails with "cannot read the
+    // score's duration" — two steps away from the real cause. The video path
+    // already refuses an HTML body by name; audio is where a paid render is at
+    // stake, so it gets the same courtesy.
+    if (looksLikeDocument(bytes)) {
+      throw new MusicGenError('下载到的不是音频文件（像是网关返回的网页或错误信息）：请检查 API 地址', 'not-audio')
+    }
     return { bytes, mime: audioMime(response.headers.get('content-type'), sourceUrl), sourceUrl }
   } catch (error) {
     if (error instanceof MusicGenError) {
