@@ -143,7 +143,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       tier: play === 'song' ? tier : undefined,
       prompt: prompt.trim(),
       ...play === 'instrumental' ? {} : { lyrics },
-      ...instrumental || play === 'instrumental' ? { instrumental: true } : {},
+      ...play === 'instrumental' || play === 'song' && instrumental ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
       ...!precisionAllowed || tier === 'master' || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
@@ -278,6 +278,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const loadScoreForEditing = (entry: MusicHistoryEntry): void => {
     if (entry.scoreAbc === undefined) return
     setPlay('score')
+    setTier('standard')
     setAbc(entry.scoreAbc)
     setOriginalAbc(entry.scoreAbc)
     setPrompt(entry.prompt)
@@ -337,14 +338,14 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
         return
       }
     }
-    if (tier === 'master' && lyrics.trim() === '') {
+    if (play === 'song' && tier === 'master' && lyrics.trim() === '') {
       // The master route cannot accept an empty lyric sheet. Rather than turning
       // a routing constraint into a dead-end error, draft the lyrics first and
       // stop before payment so the user can read and edit them.
       await writeLyrics(true)
       return
     }
-    if (tier === 'master' && !window.confirm(tt('music.confirm.master', { price: formatPriceCny(route.priceCny) }))) return
+    if (play === 'song' && tier === 'master' && !window.confirm(tt('music.confirm.master', { price: formatPriceCny(route.priceCny) }))) return
     setBusy(true)
     setError(null)
     try {
