@@ -1090,6 +1090,28 @@ export function ImageGenPanel(props: {
     setCanvasImportRequest({ source: 'music', entryId })
     setWorkspace('canvas')
   }, [])
+  /**
+   * A scored clip finished mixing.
+   *
+   * The new clip is already in the video history (the host wrote it), so this
+   * only refreshes the list and puts a video node on the canvas the score was
+   * written for — never on whichever canvas happens to be open.
+   */
+  const acceptMixedVideo = useCallback((video: { url: string; mime: string; duration?: number; canvasId?: string; title?: string }): void => {
+    void api.videoHistoryList().then(entries => setVideoHistory(entries)).catch(() => { /* the panel refetches on next mount */ })
+    if (video.canvasId === undefined || video.canvasId === '') return
+    setOpenCanvasId(video.canvasId)
+    setCanvasImportRequest({
+      source: 'video',
+      url: video.url,
+      mime: video.mime,
+      ...video.duration === undefined ? {} : { duration: video.duration },
+      ...video.title === undefined ? {} : { title: video.title },
+      canvasId: video.canvasId,
+    })
+    setWorkspace('canvas')
+  }, [api])
+
   /** 「配乐」 from a canvas clip: carry the source into the music workspace. */
   const openVideoBgm = useCallback((target: MusicVideoTarget): void => {
     setMusicVideoTarget(target)
@@ -4349,6 +4371,7 @@ export function ImageGenPanel(props: {
               onAddToCanvas={addMusicToCanvas}
               videoTarget={musicVideoTarget}
               onVideoTargetHandled={() => { setMusicVideoTarget(undefined) }}
+              onVideoProduced={acceptMixedVideo}
             />
           ) : null}
 

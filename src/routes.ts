@@ -24,7 +24,8 @@ import { appendHistory, clearHistory, listHistory, readHistoryImage, removeHisto
 import { clearVideoHistory, drainVideoPosters, listVideoHistory, readVideoFile, removeVideoHistory } from './video-store.ts'
 import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory } from './music-store.ts'
 import { routeMusic, validateMusicIntent } from './music-model-catalog.ts'
-import { ClipBgmError, createClipBgmMixer, measuredTarget, planVideoBgm, type ClipBgmMixer } from './clip-bgm.ts'
+import { aspectRatioOf, bgmDurationPlan, ClipBgmError, createClipBgmMixer, measuredTarget, planVideoBgm, type ClipBgmMixer } from './clip-bgm.ts'
+import { publishVideoBytes } from './clip-compose.ts'
 import { appendGallery, appendGalleryVideo, clearGallery, listGallery, listGalleryTrash, purgeGallery, readGalleryImage, readGalleryVideo, removeGallery, restoreGallery, updateGalleryTags } from './gallery-store.ts'
 import { listModels, readModel, saveModel } from './model-store.ts'
 import { baseMime, canvasStore, CanvasConflictError, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName, type CanvasFileInput, type CanvasImageInput, type CanvasStore } from './canvas-store.ts'
@@ -3223,6 +3224,93 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (!guard(req, res, 'POST')) return
         try { writeJson(res, 200, { ok: true, entries: await music.clear() }) }
         catch (error) { writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) }) }
+      },
+    },
+    // -------------------------------------------------- score → new clip
+    {
+      kind: 'exact', path: MUSIC_API.mixVideo,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const musicEntryId = typeof body?.musicEntryId === 'string' ? body.musicEntryId.trim() : ''
+        const mode = body?.mode === 'replace' ? 'replace' as const : body?.mode === 'mix' ? 'mix' as const : undefined
+        if (musicEntryId === '' || mode === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: '缺少配乐或合成方式' })
+          return
+        }
+        let entry: MusicHistoryEntry | undefined
+        try {
+          entry = (await music.list()).find(row => row.id === musicEntryId)
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) })
+          return
+        }
+        if (entry === undefined) {
+          writeJson(res, 200, { ok: false, code: 'music-not-found', message: '这条配乐已不在历史里' })
+          return
+        }
+        // The clip is not accepted from the request: it is whatever this score was
+        // written for. That is what stops one score being hand-paired onto an
+        // arbitrary video, and it keeps the lineage single-sourced.
+        const target = entry.targetVideo
+        if (target === undefined) {
+          writeJson(res, 200, { ok: false, code: 'bgm-target-missing', message: '这条音乐没有配乐来源视频，无法合成' })
+          return
+        }
+        const audio = entry.audios[0]
+        const file = audio === undefined ? undefined : imageFileFrom(audio.url, MUSIC_API.file)
+        const musicFile = file === undefined ? undefined : await music.readFile(file)
+        if (musicFile === undefined) {
+          writeJson(res, 200, { ok: false, code: 'music-audio-missing', message: '这条配乐的音频文件已不在本地' })
+          return
+        }
+        let rendered: Awaited<ReturnType<ClipBgmMixer['render']>>
+        let source: Awaited<ReturnType<ClipBgmMixer['probe']>>
+        try {
+          source = await bgm.probe(target.url)
+          const musicSeconds = await bgm.probeAudioSeconds(musicFile.path)
+          const plan = bgmDurationPlan({
+            videoSeconds: source.probe.durationSeconds,
+            videoHasAudio: source.probe.hasAudio,
+            musicSeconds,
+            mode,
+          })
+          rendered = await bgm.render({ videoPath: source.path, musicPath: musicFile.path, plan })
+          if (!rendered.hasAudio) throw new ClipBgmError('bgm-encode-failed', '合成结果没有音轨，已放弃写入视频历史')
+          const drift = rendered.duration === undefined ? 0 : Math.abs(rendered.duration - source.probe.durationSeconds)
+          if (rendered.duration !== undefined && drift > 0.2) {
+            throw new ClipBgmError('bgm-encode-failed', `合成结果时长 ${rendered.duration.toFixed(2)}s 与源视频 ${source.probe.durationSeconds.toFixed(2)}s 相差过大`)
+          }
+        } catch (error) {
+          if (error instanceof ClipBgmError) { writeJson(res, 200, { ok: false, code: error.code, message: error.message }); return }
+          writeJson(res, 200, { ok: false, code: 'bgm-encode-failed', message: messageOf(error) })
+          return
+        }
+        try {
+          const published = await publishVideoBytes({
+            // A distinctive prompt: the canvas clip ledger falls back to matching
+            // on prompt+mode+model+seconds for entries without a node id, and a
+            // generic label would let a scored clip be adopted by a stranger node.
+            prompt: `配乐合成 · ${entry.title}`,
+            bytes: rendered.bytes,
+            mime: rendered.mime,
+            ...rendered.duration === undefined ? {} : { duration: rendered.duration },
+            aspectRatio: aspectRatioOf(source.probe.displayWidth, source.probe.displayHeight),
+            resolution: `${source.probe.displayWidth}x${source.probe.displayHeight}`,
+            ...target.canvasId === undefined ? {} : { canvasId: target.canvasId },
+          })
+          writeJson(res, 200, {
+            ok: true,
+            entryId: published.entryId,
+            video: {
+              url: published.url,
+              mime: published.mime,
+              ...published.duration === undefined ? {} : { duration: published.duration },
+            },
+          })
+        } catch (error) {
+          writeJson(res, 200, { ok: false, code: 'video-publish-failed', message: messageOf(error) })
+        }
       },
     },
     {

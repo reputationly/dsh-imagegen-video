@@ -24,6 +24,9 @@
  *    machine. A client-declared duration is a hint for the UI only.
  */
 
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { GALLERY_API, VIDEO_API, type MusicVideoTarget } from './protocol.ts'
 import { resolveServedClip } from './clip-compose.ts'
 import { describeTools, findTool, runProcess, tail, type ToolPair } from './video-tools.ts'
@@ -38,6 +41,16 @@ export const VIDEO_BGM_MIN_SECONDS = 5
 
 /** Wall-clock cap for one probe. */
 const PROBE_TIMEOUT_MS = 60_000
+
+/** Wall-clock cap for one mix. A 5-minute clip mixes in seconds; this is a hang guard. */
+const MIX_TIMEOUT_MS = 10 * 60_000
+
+/** Levels for the two mix modes. Product decision, not a technical limit. */
+export const BGM_ORIGINAL_VOLUME = 1
+export const BGM_MUSIC_VOLUME = 0.4
+
+/** Everything the mix re-encodes its audio to. */
+const MIX_SAMPLE_RATE = 48_000
 
 /**
  * Container formats a copied video stream can live in for the output.
@@ -205,6 +218,106 @@ export function planVideoBgm(probe: ClipBgmProbe): VideoBgmPlan {
   return { ok: true, durationSeconds: Math.max(VIDEO_BGM_MIN_SECONDS, Math.ceil(probe.durationSeconds)) }
 }
 
+// ------------------------------------------------------------ pure: planning
+
+/** What one mix run has to decide before any argv exists. */
+export interface BgmDurationPlan {
+  /** Seconds the output is cut to: the clip's own length. */
+  targetSeconds: number
+  /** Whether the music input must be looped to cover the clip. */
+  loopMusic: boolean
+  /** Whether the clip's own audio is mixed in (false for `replace` or a silent clip). */
+  mixed: boolean
+}
+
+/**
+ * Decide loop/trim/mix for one pair of inputs.
+ *
+ * The clip is always the length authority: a score that runs long is trimmed, a
+ * score that runs short is looped. Both are local, free operations, which is why
+ * the engine's own output length never has to be exact.
+ */
+export function bgmDurationPlan(input: {
+  videoSeconds: number
+  videoHasAudio: boolean
+  musicSeconds: number
+  mode: 'mix' | 'replace'
+}): BgmDurationPlan {
+  const targetSeconds = Math.max(0, input.videoSeconds)
+  return {
+    targetSeconds,
+    // A hair of tolerance keeps a score that is 0.02s short from being looped
+    // just to fill a rounding gap.
+    loopMusic: input.musicSeconds + 0.05 < targetSeconds,
+    mixed: input.mode === 'mix' && input.videoHasAudio,
+  }
+}
+
+/** Seconds formatted for a filter expression. */
+function secondsOf(value: number): string {
+  return Math.max(0, value).toFixed(3)
+}
+
+/** Limiter choice: `alimiter` when the build has it, a plain gain trim otherwise. */
+export type BgmLimiter = 'alimiter' | 'volume'
+
+export interface BgmMixInput {
+  videoPath: string
+  musicPath: string
+  outputPath: string
+  plan: BgmDurationPlan
+  /** Which limiter chain to emit; the executor retries with `volume` when `alimiter` is missing. */
+  limiter?: BgmLimiter
+}
+
+/**
+ * The exact ffmpeg argv for one mix.
+ *
+ * Deliberately fixed rather than "reasonable defaults": the picture is copied
+ * (never scaled or re-encoded), the audio is always re-encoded because it is
+ * trimmed and mixed, `-t` is an OUTPUT option so the result is exactly the clip's
+ * length, and `[0:a]` is never referenced unless the clip really has audio —
+ * referencing a missing stream fails the whole filtergraph.
+ */
+export function buildBgmMixArgs(input: BgmMixInput): string[] {
+  const duration = secondsOf(input.plan.targetSeconds)
+  const audioChain = `atrim=0:${duration},asetpts=PTS-STARTPTS,aformat=sample_rates=${MIX_SAMPLE_RATE}:channel_layouts=stereo`
+  const limiter = input.limiter ?? 'alimiter'
+  const filter = input.plan.mixed
+    ? `[0:a]aformat=sample_rates=${MIX_SAMPLE_RATE}:channel_layouts=stereo,volume=${BGM_ORIGINAL_VOLUME}[orig];`
+      + `[1:a]${audioChain},volume=${BGM_MUSIC_VOLUME}[bgm];`
+      + `[orig][bgm]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0${limiter === 'alimiter' ? ',alimiter=limit=0.95' : ''},volume=1.0[aout]`
+    : `[1:a]${audioChain},volume=1.0[aout]`
+  return [
+    '-hide_banner',
+    '-y',
+    '-i', input.videoPath,
+    ...input.plan.loopMusic ? ['-stream_loop', '-1'] : [],
+    '-i', input.musicPath,
+    '-filter_complex', filter,
+    '-map', '0:v:0',
+    '-map', '[aout]',
+    '-t', duration,
+    '-c:v', 'copy',
+    '-c:a', 'aac',
+    '-b:a', '192k',
+    '-movflags', '+faststart',
+    input.outputPath,
+  ]
+}
+
+/** `16:9`-style label from the clip's DISPLAY size, for the video history row. */
+export function aspectRatioOf(width: number, height: number): string {
+  if (!(width > 0) || !(height > 0)) return '16:9'
+  const gcd = (a: number, b: number): number => b === 0 ? a : gcd(b, a % b)
+  const divisor = gcd(Math.round(width), Math.round(height))
+  const w = Math.round(width) / divisor
+  const h = Math.round(height) / divisor
+  // Reduced ratios stay readable up to phone dimensions; beyond that a decimal
+  // pair is more honest than something like 1366:768.
+  return w <= 32 && h <= 32 ? `${w}:${h}` : `${(width / height).toFixed(2)}:1`
+}
+
 // ---------------------------------------------------------------- the seam
 
 /** One probed clip, resolved to a real local file. */
@@ -212,6 +325,23 @@ export interface ClipBgmSource {
   /** Absolute path on this machine. */
   path: string
   probe: ClipBgmProbe
+}
+
+/** What one finished ffmpeg run produced. */
+export interface ClipBgmRender {
+  bytes: Uint8Array
+  mime: string
+  /** Measured from the produced file, never summed from the inputs. */
+  duration?: number
+  /** Whether the produced file really carries an audio track. */
+  hasAudio: boolean
+}
+
+/** One mix request, already resolved to local files. */
+export interface ClipBgmRenderInput {
+  videoPath: string
+  musicPath: string
+  plan: BgmDurationPlan
 }
 
 /** The injected seam: everything the routes need from the local media stack. */
@@ -222,6 +352,16 @@ export interface ClipBgmMixer {
   describe: () => string
   /** Resolve one served clip URL and measure it. Throws {@link ClipBgmError}. */
   probe: (url: string) => Promise<ClipBgmSource>
+  /**
+   * Container duration of a local audio file.
+   *
+   * Measured rather than read from the history row: the provider's duration is
+   * optional metadata, and a wrong value here would trim or loop the score for
+   * no reason.
+   */
+  probeAudioSeconds: (filePath: string) => Promise<number>
+  /** Run the mix and return the produced bytes. Throws {@link ClipBgmError}. */
+  render: (input: ClipBgmRenderInput) => Promise<ClipBgmRender>
 }
 
 function assertServedClipUrl(url: string): void {
@@ -250,6 +390,41 @@ export function createClipBgmMixer(): ClipBgmMixer {
     if (cached === undefined) cached = { ffmpeg: findTool('ffmpeg'), ffprobe: findTool('ffprobe') }
     return cached
   }
+  const requireTools = (): Required<ToolPair> => {
+    const found = locate()
+    if (found.ffmpeg === undefined || found.ffprobe === undefined) {
+      throw new ClipBgmError('bgm-tools-missing', `配乐合成需要 ffmpeg 与 ffprobe；${describeTools(found)}`)
+    }
+    return { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe }
+  }
+  /** Measure a produced file: duration and whether it really has audio. */
+  const inspectOutput = async (ffprobe: string, filePath: string): Promise<{ duration?: number; hasAudio: boolean }> => {
+    const result = await runProcess(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', filePath], {
+      timeoutMs: PROBE_TIMEOUT_MS,
+    }).catch(() => undefined)
+    if (result === undefined || result.code !== 0) return { hasAudio: false }
+    try {
+      const probe = parseProbeJson(result.stdout)
+      return { duration: probe.durationSeconds, hasAudio: probe.hasAudio }
+    } catch {
+      return { hasAudio: false }
+    }
+  }
+
+  /** Container duration of one local file, or undefined when it cannot be read. */
+  const durationOf = async (ffprobe: string, filePath: string): Promise<number | undefined> => {
+    const result = await runProcess(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-print_format', 'json', filePath], {
+      timeoutMs: PROBE_TIMEOUT_MS,
+    })
+    if (result.code !== 0) return undefined
+    const parsed = ((): unknown => {
+      try { return JSON.parse(result.stdout) } catch { return undefined }
+    })()
+    const duration = parsed !== null && typeof parsed === 'object'
+      ? positive((parsed as { format?: { duration?: unknown } }).format?.duration)
+      : 0
+    return duration > 0 ? duration : undefined
+  }
 
   return {
     available: () => {
@@ -272,6 +447,49 @@ export function createClipBgmMixer(): ClipBgmMixer {
       })
       if (result.code !== 0) throw new ClipBgmError('bgm-probe-failed', `ffprobe 退出码 ${result.code}：${tail(result.stderr)}`)
       return { path, probe: parseProbeJson(result.stdout) }
+    },
+    probeAudioSeconds: async (filePath: string): Promise<number> => {
+      const { ffprobe } = requireTools()
+      const duration = await durationOf(ffprobe, filePath)
+      if (duration === undefined) throw new ClipBgmError('bgm-probe-failed', '读不到配乐音频的时长')
+      return duration
+    },
+    render: async (input: ClipBgmRenderInput): Promise<ClipBgmRender> => {
+      const { ffmpeg, ffprobe } = requireTools()
+      // A mix of a zero-length clip would produce an empty file; refuse it here
+      // rather than letting ffmpeg write something unplayable.
+      if (!(input.plan.targetSeconds > 0)) throw new ClipBgmError('bgm-encode-failed', '源视频时长为 0，无法合成')
+      const dir = await fs.mkdtemp(path.join(tmpdir(), 'dsh-bgm-'))
+      const outputPath = path.join(dir, 'scored.mp4')
+      try {
+        const runOnce = async (limiter: BgmLimiter) => await runProcess(
+          ffmpeg,
+          buildBgmMixArgs({ videoPath: input.videoPath, musicPath: input.musicPath, outputPath, plan: input.plan, limiter }),
+          { timeoutMs: MIX_TIMEOUT_MS },
+        )
+        let result = await runOnce('alimiter')
+        // `alimiter` is not in every ffmpeg build. Retry exactly once, and only
+        // when the failure says that filter is the reason — any other error is a
+        // real error and must not be masked as "retried with a fallback".
+        if (result.code !== 0 && /no such filter:?\s*'?alimiter/i.test(result.stderr)) {
+          result = await runOnce('volume')
+        }
+        if (result.code !== 0) throw new ClipBgmError('bgm-encode-failed', `ffmpeg 退出码 ${result.code}：${tail(result.stderr)}`)
+        const bytes = await fs.readFile(outputPath)
+        if (bytes.length === 0) throw new ClipBgmError('bgm-encode-failed', 'ffmpeg 没有产出任何数据')
+        // Measure the RESULT, not the intent: a copy-muxed file can come out
+        // shorter, longer or without an audio track depending on the source, and
+        // reporting either as success would be a lie the history then repeats.
+        const inspected = await inspectOutput(ffprobe, outputPath)
+        return {
+          bytes,
+          mime: 'video/mp4',
+          ...inspected.duration === undefined ? {} : { duration: inspected.duration },
+          hasAudio: inspected.hasAudio,
+        }
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => { /* best effort */ })
+      }
     },
   }
 }

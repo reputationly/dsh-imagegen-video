@@ -40,6 +40,11 @@ interface MusicPanelProps {
    */
   videoTarget?: MusicVideoTarget
   onVideoTargetHandled?: () => void
+  /**
+   * A scored clip was produced: the parent refreshes the video history and puts
+   * the new clip back on the canvas it came from.
+   */
+  onVideoProduced?: (video: { url: string; mime: string; duration?: number; canvasId?: string; title?: string }) => void
 }
 
 function numericInput(value: string): number | undefined {
@@ -118,7 +123,7 @@ function validateAbcText(value: string): string | undefined {
   return undefined
 }
 
-export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onVideoTargetHandled }: MusicPanelProps) {
+export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onVideoTargetHandled, onVideoProduced }: MusicPanelProps) {
   const [play, setPlay] = useState<MusicPlay>('song')
   const [tier, setTier] = useState<MusicTier>('standard')
   const [prompt, setPrompt] = useState('')
@@ -144,6 +149,10 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
    * it says "I continued from that one", never "this content resembles that one".
    */
   const [sourceEntryId, setSourceEntryId] = useState<string | undefined>(undefined)
+  /** Which (entry, mode) pair is currently mixing, if any. Free, but not instant. */
+  const [mixing, setMixing] = useState<{ entryId: string; mode: 'mix' | 'replace' } | null>(null)
+  /** Mixing is local and repeatable; a failure keeps the buttons and says why. */
+  const [mixError, setMixError] = useState<string | null>(null)
   const [tasks, setTasks] = useState<MusicTaskSummary[]>([])
   const [history, setHistory] = useState<MusicHistoryEntry[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -448,6 +457,35 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
   const removeEntry = async (id: string): Promise<void> => {
     try { setHistory(await api.musicHistoryRemove(id)) } catch (cause) { setError(errorMessage(cause)) }
   }
+  /**
+   * Mix one score onto the clip it was written for.
+   *
+   * Free and local, so the buttons stay usable afterwards — the user may well
+   * want to hear both modes. A failure never implies paying again: the score is
+   * already in history, and the message says so.
+   */
+  const mixScore = async (entry: MusicHistoryEntry, mode: 'mix' | 'replace'): Promise<void> => {
+    if (entry.targetVideo === undefined) return
+    setMixing({ entryId: entry.id, mode })
+    setMixError(null)
+    setNotice(null)
+    try {
+      const result = await api.musicMixVideo(entry.id, mode)
+      setNotice(tt('music.mix.done'))
+      onVideoProduced?.({
+        url: result.video.url,
+        mime: result.video.mime,
+        ...result.video.duration === undefined ? {} : { duration: result.video.duration },
+        ...entry.targetVideo.canvasId === undefined ? {} : { canvasId: entry.targetVideo.canvasId },
+        ...entry.targetVideo.title === undefined ? {} : { title: entry.targetVideo.title },
+      })
+    } catch (cause) {
+      setMixError(errorMessage(cause))
+    } finally {
+      setMixing(null)
+    }
+  }
+
   const clearHistory = async (): Promise<void> => {
     if (!window.confirm(tt('music.confirm.clear'))) return
     try { setHistory(await api.musicHistoryClear()); setSelectedId(null) } catch (cause) { setError(errorMessage(cause)) }
@@ -717,6 +755,45 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   {selectedVersion.seriesCount > 1 ? <span>{tt('music.version.series', { count: selectedVersion.seriesCount })}</span> : null}
                   {selectedVersion.parentId === undefined ? null : (
                     <button type="button" className={css.smallButton} onClick={() => { setSelectedId(selectedVersion.parentId ?? null) }}>{tt('music.version.previous')}</button>
+                  )}
+                </div>
+              )}
+              {selected.targetVideo === undefined ? null : (
+                <div className={css.field} data-music-mix="">
+                  <div className={css.label}>{tt('music.video.source')}</div>
+                  <div className={css.hint}>
+                    {selected.targetVideo.title ?? ''}
+                    {selected.targetVideo.durationSeconds === undefined ? '' : ` · ${tt('music.video.duration', { seconds: Math.round(selected.targetVideo.durationSeconds * 10) / 10 })}`}
+                  </div>
+                  {selected.audios[0] === undefined ? (
+                    <div className={css.warning}>{tt('music.mix.unavailable')}</div>
+                  ) : (
+                    <div className={css.historyActions}>
+                      {(['mix', 'replace'] as const).map(mode => {
+                        const entryBusy = mixing?.entryId === selected.id
+                        const thisBusy = entryBusy && mixing?.mode === mode
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={css.smallButton}
+                            disabled={entryBusy}
+                            onClick={() => { void mixScore(selected, mode) }}
+                          >
+                            {thisBusy
+                              ? tt('music.mix.mixing')
+                              : mode === 'mix' ? tt('music.mix.mix') : tt('music.mix.replace')}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {mixError === null ? null : (
+                    <div className={`${css.error} ${css.hintSpaced}`}>
+                      {tt('music.mix.failed')}：{mixError}
+                      {' '}
+                      <button type="button" className={css.linkButton} onClick={() => { setMixError(null) }}>{tt('music.mix.retry')}</button>
+                    </div>
                   )}
                 </div>
               )}
