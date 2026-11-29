@@ -227,7 +227,9 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
 
   const chooseReferenceFile = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
-    if (!file.type.startsWith('audio/')) {
+    const audioLike = file.type.startsWith('audio/')
+      || /\.(mp3|wav|m4a|aac|flac|ogg|opus|webm)$/i.test(file.name)
+    if (!audioLike) {
       setError(tt('music.cover.errorAudioType'))
       return
     }

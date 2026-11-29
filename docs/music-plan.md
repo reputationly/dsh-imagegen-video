@@ -446,14 +446,17 @@ node scripts/smoke-panel-interactions.mjs
 | 模型 | 结果 |
 | --- | --- |
 | music2 文生歌 | 37 秒出 53.8s MP3 320k/48kHz，返回 ABC 谱 |
-| music2 改谱 | 修改 `Q`/`K` 后成品时长和谱头随之变化，证明引擎按回传 ABC 渲染 |
+| music2 改谱 | `Q:1/4=100 → 72`、`K:C → G` 后 30 秒完成 54.64s MP3，返回谱头同步变成 `Q=72/K:G`，证明引擎按回传 ABC 渲染 |
 | music2 器乐 | 无歌词出 203.1s 器乐，价格低但不可精确控时长 |
-| music2 cover | 可上传 reference audio，返回接近源长的成品和扒出的谱 |
+| music2 cover | 15s 器乐参考音 37.8 秒完成，返回 90.80s MP3 和 242 字符 ABC 谱；协议可用，但本次短器乐源被扩展成长曲，不能宣传“必然贴近源长” |
 | ace-step 文生歌 | 24 秒出 130s MP3 128k/48kHz |
 | ace-step 时长 | `audio_duration=30` 成品精确 30.0s |
-| ace-step cover | 支持 `audio_cover_strength`；长度跟 `audio_duration` |
+| ace-step cover | `audio_cover_strength=0.65` 被接受；15s 参考音 + `audio_duration=15` 成品精确 15.00s，且输出 hash 与输入不同 |
 | ace-step repaint | 未改区间与原音频不相关，暂不承诺局部重绘 |
 | minimax-music3 | 52 秒出 34.3s WAV；必须有词；器乐开关会被静默忽略 |
+
+
+补充实测任务号：`task_MsyuCvtoNlX7hAaaaeYYy0amIdkVd1Yi`（music2 改谱）、`task_tbvqwsLKqZi7FYwjkOZ8KIe6Zydd7sap`（music2 cover）、`task_MLCldxTllYzJpHNJVPAFP3iwbKYGF0LH`（ace-step cover）。同时确认：`MusicModelConfig` 已配 `music2` 只能说明体验区/适配层认识它；`/v1/ov/capabilities` 是否报出还取决于 Hilo 音频目录是否登记 `music2`。
 
 关键坑：
 
