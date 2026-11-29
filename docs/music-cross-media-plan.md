@@ -749,7 +749,7 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 | B | `67797c2` | 版本链（parent/root/generation、pending 往返、面板版次 UI、M9/M10） |
 | C | `6b5bdec` | video-bgm 表单与付费前预检（`clip-bgm` probe 半层、两个入口、M11） |
 | D | `b7f0e96` | 本地合成（`mixVideo` 路由、`publishVideoBytes`、合成 UI、`smoke-bgm.mjs`） |
-| E | 本次文档提交 | 交互级回归（`smoke-panel-interactions.mjs` 的 M1–M5）、版本号/CHANGELOG/发行说明 |
+| E | `68d9ada`、`3b48bc7` | 交互级回归（`smoke-panel-interactions.mjs` 的 M1–M5）、两个入口与 pending targetVideo 的断言加固、版本号/CHANGELOG/发行说明 |
 
 ### 10.2 与本文的偏差（都是有意为之）
 
@@ -770,7 +770,7 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 | `node scripts/smoke-music.mjs` | 13 项通过（新增 M8 画布导入、M9 版本链、M10 pending 往返、M11 付费前预检） |
 | `node scripts/smoke-bgm.mjs` | 12 项通过（argv 逐项断言 + 注入假 mixer 的路由检查） |
 | `node scripts/smoke-panel-interactions.mjs` | P0–P13 + M1–M5 全通过 |
-| `pnpm test` | 全量通过 |
+| `pnpm test` | 全量通过（879 个 PASS，0 FAIL；含 `smoke-panel-interactions` 的 P0–P13 + M1–M5） |
 | 真实 ffmpeg（本机 8.1.2，额外验证，非必跑） | 3s 有声视频 `mix` → 3.00s / 640×360 / h264+aac；2.4s 竖屏 `replace` → 2.40s / 360×640；1s 配乐循环填满 3s |
 
 **没有做真实付款验收**：没有跑 ¥0.8 的 video-bgm 真实生成。上游 body 形状由 M11 断言（`t2m` + `audio_duration` + 无歌词无参考音频），但"ACE-Step 对整数目标时长的实际贴合度"仍只有历史证据。
