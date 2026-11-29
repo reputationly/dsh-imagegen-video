@@ -142,7 +142,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       play,
       tier: play === 'song' ? tier : undefined,
       prompt: prompt.trim(),
-      ...play === 'song' ? { lyrics } : {},
+      ...play === 'instrumental' ? {} : { lyrics },
       ...instrumental || play === 'instrumental' ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
@@ -503,7 +503,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             </div>
           ) : null}
 
-          {play === 'song' ? (
+          {play !== 'instrumental' ? (
           <div className={css.field}>
             <div className={css.labelRow}>
               <label className={css.label} htmlFor="music-lyrics">{tt('music.lyrics.label')}</label>
@@ -521,7 +521,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
           </div>
           ) : null}
 
-          {play === 'song' ? (
+          {play !== 'instrumental' ? (
           <div className={css.field}>
             <div className={css.label}>{tt('music.tier.label')}</div>
             <div className={css.tierGrid} role="radiogroup" aria-label={tt('music.tier.label')}>
@@ -537,7 +537,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
           </div>
           ) : null}
 
-          {play === 'song' ? (
+          {play !== 'instrumental' ? (
           <label className={css.checkRow}>
             <input type="checkbox" checked={instrumental} disabled={tier === 'master'} onChange={event => { setInstrumental(event.target.checked) }} />
             <span>{tt('music.instrumental')}</span>

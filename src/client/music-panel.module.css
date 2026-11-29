@@ -230,6 +230,8 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   flex: none;
   padding: 13px 16px;
   border-top: 1px solid var(--dsw-alias-border-l2);
+  flex: 0 1 38%;
+  min-height: 150px;
   background: transparent;
 }
 
@@ -253,8 +255,8 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 }
 
 .stage {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 
@@ -262,6 +264,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  flex: 1 1 0;
   padding: 22px;
   display: flex;
   flex-direction: column;
@@ -335,6 +338,8 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .historyPane {
   min-height: 0;
   border-top: 1px solid var(--dsw-alias-border-l2);
+  flex: 0 1 38%;
+  min-height: 150px;
   background: var(--dsw-alias-bg-module-platform);
   display: flex;
   flex-direction: column;
