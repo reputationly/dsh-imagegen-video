@@ -399,7 +399,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       <nav className={css.modeRail} aria-label={tt('music.nav')}> 
         <h2 className={css.railTitle}>{tt('music.nav')}</h2>
         {modes.map(mode => (
-          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')} onClick={() => { if (mode.enabled) setPlay(mode.id as MusicPlay) }}>
+          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')} onClick={() => { if (mode.enabled) { setPlay(mode.id as MusicPlay); if (mode.id !== 'song') setTier('standard') } }}>
             <span className={css.modeName}>{mode.name}</span>
             <span className={css.modeHint}>{mode.hint}</span>
           </button>
@@ -581,7 +581,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               {liveTask.status === 'failed' ? <div className={`${css.error} ${css.spacedTop}`}>{liveTask.error ?? tt('music.status.failed')}</div> : <div className={css.progressTrack}><div className={css.progressBar} /></div>}
               <div className={css.taskActions}>
                 {liveTask.status === 'queued' || liveTask.status === 'running' ? <button type="button" className={css.smallButton} onClick={() => { void cancelTask(liveTask.id) }}>{tt('music.cancel')}</button> : null}
-                {liveTask.status === 'failed' ? <button type="button" className={css.smallButton} onClick={() => { void retryTask(liveTask.id) }}>{tt('music.retry')}</button> : null}
+                {liveTask.status === 'failed' ? <button type="button" className={css.smallButton} onClick={() => { if ((liveTask.request.tier ?? 'standard') !== 'master' || window.confirm(tt('music.confirm.master', { price: formatPriceCny(liveTask.request.priceCny ?? 3) }))) void retryTask(liveTask.id) }}>{tt('music.retry')}</button> : null}
                 {liveTask.status === 'failed' ? <button type="button" className={css.smallButton} onClick={() => { editTaskParams(liveTask) }}>{tt('music.editParams')}</button> : null}
                 {liveTask.status === 'failed' ? (() => {
                   const alternate = alternateMusicRequest(liveTask.request)

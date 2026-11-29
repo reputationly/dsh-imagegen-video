@@ -58,7 +58,7 @@ export function wantsPreciseControl(request: MusicGenerateRequest): boolean {
 export function routeMusic(request: MusicGenerateRequest): MusicRouteDecision {
   const tier = request.tier ?? 'standard'
   const precise = wantsPreciseControl(request)
-  if (request.play === 'instrumental' || request.instrumental === true) {
+  if (request.play === 'instrumental' || (request.play === 'song' && request.instrumental === true)) {
     return {
       model: 'ace-step',
       tier,
@@ -120,7 +120,7 @@ export function executionMusicDecision(request: MusicGenerateRequest): MusicRout
  */
 export function alternateMusicRequest(request: MusicGenerateRequest): MusicGenerateRequest | undefined {
   if (request.play !== 'song' && request.play !== 'instrumental') return undefined
-  if (request.play === 'instrumental' || request.instrumental === true) return undefined
+  if (request.play === 'instrumental' || (request.play === 'song' && request.instrumental === true)) return undefined
   const current = isMusicEngineId(request.upstream) ? request.upstream : routeMusic(request).model
   const base: MusicGenerateRequest = { ...request }
   delete base.resume
@@ -158,13 +158,15 @@ export function validateMusicIntent(request: MusicGenerateRequest): string | und
   const lyrics = request.lyrics?.trim() ?? ''
   if (play === 'video-bgm') return '给视频配乐将在画布联动中开放，当前请先使用配乐玩法'
   if (play !== 'song' && play !== 'instrumental' && play !== 'cover' && play !== 'score') return '未知音乐玩法'
+  if ((request.resume?.taskId ?? '').trim() !== '') return undefined
 
   const reference = request.referenceAudio?.trim() ?? ''
   if (play !== 'cover' && reference !== '') return '只有改编玩法可以携带参考音频'
   if (play !== 'score' && (request.abc ?? '').trim() !== '') return '只有改谱重唱可以携带 ABC 乐谱'
 
+  const resuming = (request.resume?.taskId ?? '').trim() !== ''
   if (play === 'cover') {
-    if (reference === '') return '请先上传或选择一首参考音频'
+    if (!resuming && reference === '') return '请先上传或选择一首参考音频'
     if (!isHttpUrl(reference)) {
       const bytes = dataUrlBytes(reference)
       if (bytes === undefined || bytes < 0) return '参考音频格式不正确：请上传常见音频文件，或从历史作品中选择'
@@ -181,13 +183,13 @@ export function validateMusicIntent(request: MusicGenerateRequest): string | und
 
   if (play === 'score') {
     const abc = request.abc?.trim() ?? ''
-    if (abc === '') return '请先载入或粘贴一份 ABC 乐谱'
+    if (!resuming && abc === '') return '请先载入或粘贴一份 ABC 乐谱'
     if (abc.length > YUE2_ABC_MAX_CHARS) return `ABC 乐谱超过 ${YUE2_ABC_MAX_CHARS} 字符上限，请删减后再重渲染`
     if (!/^X\s*:/m.test(abc) || !/^K\s*:/m.test(abc)) return 'ABC 乐谱至少需要包含 X: 与 K: 头部'
     if (wantsPreciseControl(request)) return '改谱重唱不支持精确时长 / BPM / 调性参数：请直接修改 ABC 谱面'
   }
 
-  if (decision.model === 'minimax-music3' && lyrics === '') return '成曲档必须有歌词：请先填写歌词，或使用“帮我写词”生成后确认'
+  if (!resuming && decision.model === 'minimax-music3' && lyrics === '') return '成曲档必须有歌词：请先填写歌词，或使用“帮我写词”生成后确认'
   if (decision.model === 'minimax-music3' && request.instrumental === true) return '成曲档当前不支持纯器乐，请改用标准档'
   if (request.instrumental === true && lyrics !== '') return '纯器乐不能同时携带歌词：请清空歌词，或取消“纯器乐”'
   if (decision.model === 'minimax-music3' && (typeof request.bpm === 'number' || (request.keyScale ?? '').trim() !== '' || (request.vocalLanguage ?? '').trim() !== '')) {
@@ -229,7 +231,7 @@ export function musicTaskBody(request: MusicGenerateRequest, decision: MusicRout
       metadata: {
         task_type: cover ? 'cover' : 't2m',
         ...lyrics === '' ? {} : { lyrics },
-        ...request.play === 'instrumental' || request.instrumental === true ? { is_instrumental: true } : {},
+        ...request.play === 'instrumental' || (request.play === 'song' && request.instrumental === true) ? { is_instrumental: true } : {},
         // ACE-Step quality/cost contract: thinking improves generation; batch 1
         // avoids paying for a second take the single-file gateway would discard.
         thinking: true,
