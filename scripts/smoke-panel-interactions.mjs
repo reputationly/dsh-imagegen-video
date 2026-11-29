@@ -153,6 +153,41 @@ const galleryState = {
 /** Every gallery mutation the panel issued, in order. */
 const galleryMutations = []
 
+/** The music history the panel reads, and everything it asked the host to do. */
+const musicState = {
+  /** One scored entry (has a target clip) and one plain song (has a score). */
+  entries: [
+    {
+      id: 'entry-scored',
+      createdAt: 20,
+      title: '镜头一配乐',
+      play: 'video-bgm',
+      prompt: '温暖的弦乐',
+      audios: [{ url: '/api/dsh-imagegen/music/file/entry-scored-0.mp3', mime: 'audio/mpeg', bytes: 16 }],
+      targetVideo: { url: '/api/dsh-imagegen/video/file/clip-one-0.mp4', mime: 'video/mp4', durationSeconds: 10, title: '镜头一', canvasId: 'canvas-one' },
+    },
+    {
+      id: 'entry-plain',
+      createdAt: 10,
+      title: '晚风',
+      play: 'song',
+      prompt: '温柔中文流行',
+      audios: [{ url: '/api/dsh-imagegen/music/file/entry-plain-0.mp3', mime: 'audio/mpeg', bytes: 16 }],
+      scoreAbc: 'X:1\nT:Smoke\nM:4/4\nK:C\nC D E F|',
+    },
+  ],
+  imports: [],
+  submits: [],
+  /** Every mix attempt, including the ones the host refused. */
+  mixAttempts: [],
+  /** Only the attempts the host accepted. */
+  mixes: [],
+  /** Set to an envelope body to make the next mix fail. */
+  mixError: null,
+  /** Set to an envelope body to make the next submit fail (a refused preflight). */
+  submitError: null,
+}
+
 /** One finished clip in the unified history: opening it must NOT leave the
  *  inspiration wall painted over the player. */
 const videoHistoryEntries = [{
@@ -223,6 +258,35 @@ const fetchStub = async (input, init) => {
   if (path.endsWith('/templates/favorites/list')) return json({ ok: true, favorites: [] })
   if (path.endsWith('/video/tasks/list')) return json({ ok: true, tasks: [] })
   if (path.endsWith('/video/history/list')) return json({ ok: true, entries: videoHistoryEntries })
+  if (path.endsWith('/music/tasks/list')) return json({ ok: true, tasks: [] })
+  if (path.endsWith('/music/history/list')) return json({ ok: true, entries: musicState.entries })
+  if (path.endsWith('/music/tasks/submit')) {
+    const body = JSON.parse(init.body)
+    musicState.submits.push(body)
+    if (musicState.submitError !== null) return json({ ok: false, ...musicState.submitError })
+    return json({ ok: true, task: { id: `music-task-${musicState.submits.length}`, status: 'queued', createdAt: 1, request: body, resultAvailable: false } })
+  }
+  if (path.endsWith('/music/tasks/cancel')) return json({ ok: true })
+  if (path.endsWith('/music/canvas-import')) {
+    musicState.imports.push(JSON.parse(init.body))
+    return json({
+      ok: true,
+      asset: {
+        assetId: 'audio-1', url: '/api/dsh-imagegen/canvas/asset/audio-1', mime: 'audio/mpeg', bytes: 16,
+        width: 0, height: 0, kind: 'file', name: '晚风.mp3', origin: 'generated', originId: 'entry-plain',
+      },
+    })
+  }
+  if (path.endsWith('/music/mix-video')) {
+    const body = JSON.parse(init.body)
+    musicState.mixAttempts.push(body)
+    if (musicState.mixError !== null) return json({ ok: false, ...musicState.mixError })
+    musicState.mixes.push(body)
+    return json({ ok: true, entryId: 'clip-scored', video: { url: '/api/dsh-imagegen/video/file/clip-scored-0.mp4', mime: 'video/mp4', duration: 10 } })
+  }
+  if (path.includes('/music/file/')) {
+    return { ok: true, status: 200, blob: async () => new jsdomWindow.Blob([new Uint8Array(2048)], { type: 'audio/mpeg' }) }
+  }
   if (path.endsWith('/history/list')) return json({ ok: true, entries: [] })
   if (path.endsWith('/diagnostics/list')) return json({ ok: true, entries: [] })
   if (path.endsWith('/signals/report')) return json({ ok: true, report: { windowDays: 90, totals: {} } })
@@ -762,6 +826,187 @@ await check('P13 the inspiration wall is not drawn over a clip that is playing',
     true,
     'the inspiration wall yields to a clip that is on the board',
   )
+})
+
+/* ----------------------------------------------------------------- the music */
+
+const click = () => new jsdomWindow.MouseEvent('click', { bubbles: true, cancelable: true })
+
+const musicPanel = () => {
+  const panel = view.querySelector('[data-music-workspace]')
+  assert.ok(panel !== null, 'the music workspace is mounted')
+  return panel
+}
+
+/** A button whose trimmed label is exactly `text`. */
+const buttonWithText = (scope, text) => [...scope.querySelectorAll('button')]
+  .find(entry => (entry.textContent ?? '').trim() === text)
+
+/** Select one history card by its title (the card's name button). */
+const selectMusicEntry = async (title) => {
+  const card = [...musicPanel().querySelectorAll('article')].find(entry => (entry.textContent ?? '').includes(title))
+  assert.ok(card !== undefined, `the music history offers 「${title}」`)
+  card.querySelector('button[class*="_historyName"]').dispatchEvent(click())
+  await tick(80)
+}
+
+/** Click a labeled button inside ONE history card (the panel has one per entry). */
+const clickInMusicCard = async (title, text) => {
+  const card = [...musicPanel().querySelectorAll('article')].find(entry => (entry.textContent ?? '').includes(title))
+  assert.ok(card !== undefined, `the music history offers 「${title}」`)
+  const button = buttonWithText(card, text)
+  assert.ok(button !== undefined, `「${title}」 offers 「${text}」`)
+  button.dispatchEvent(click())
+  await tick(80)
+}
+
+/** Type into the prompt so the submit enables. */
+const fillMusicPrompt = async (value) => {
+  const area = musicPanel().querySelector('#music-prompt')
+  assert.ok(area !== null, 'the prompt box is rendered')
+  const setValue = Object.getOwnPropertyDescriptor(jsdomWindow.HTMLTextAreaElement.prototype, 'value').set
+  setValue.call(area, value)
+  area.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+  await tick(60)
+}
+
+const submitMusic = async () => {
+  const before = musicState.submits.length
+  const submit = musicPanel().querySelector('button[class*="_submit"]')
+  assert.ok(submit !== null, 'the music submit is rendered')
+  assert.equal(submit.disabled, false, 'the submit enables once a prompt exists')
+  submit.dispatchEvent(click())
+  const sent = await waitUntil(() => musicState.submits.length > before)
+  assert.ok(sent, 'the panel submitted the request')
+  return musicState.submits.at(-1)
+}
+
+await check('M1 「放到画布」 imports once, then the workbench shows a playable audio node', async () => {
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  await selectMusicEntry('晚风')
+  const add = buttonWithText(musicPanel(), '放到画布')
+  assert.ok(add !== undefined, 'the history card offers 「放到画布」')
+  add.dispatchEvent(click())
+  const imported = await waitUntil(() => requestPaths.filter(path => path.endsWith('/music/canvas-import')).length > 0)
+  assert.ok(imported, 'the host was asked to copy the audio')
+  await tick(250)
+  assert.equal(musicState.imports.length, 1, 'one click imports exactly once')
+  assert.equal(musicState.imports[0].entryId, 'entry-plain', 'the selected entry is the one imported')
+  await waitForSelector(view, '[data-canvas-workspace]')
+  // The canvas autosaves after the node lands; wait for that write, not the mount.
+  const wroteFile = await waitUntil(() => (canvasSaves.at(-1)?.nodes ?? []).some(entry => entry.type === 'file'))
+  assert.ok(wroteFile, `the canvas saved a file node (saves: ${canvasSaves.length})`)
+  const saved = canvasSaves.at(-1)
+  const node = saved?.nodes.find(entry => entry.type === 'file')
+  assert.ok(node !== undefined, 'the canvas received a file node')
+  assert.equal(node.metadata.asset.assetId, 'audio-1')
+  assert.equal(node.metadata.asset.kind, 'file', 'audio lands as a file asset, not an image')
+})
+
+await check('M2 改谱 and 改编 both carry the entry they continued from', async () => {
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  await selectMusicEntry('晚风')
+
+  await clickInMusicCard('晚风', '改谱')
+  // 改谱 preloads the score and the prompt, so it is submittable as-is.
+  const scoreSent = await submitMusic()
+  assert.equal(scoreSent.play, 'score')
+  assert.equal(scoreSent.sourceEntryId, 'entry-plain', '改谱 chains to the entry it loaded')
+
+  await openWorkspace('音乐')
+  await selectMusicEntry('晚风')
+  await clickInMusicCard('晚风', '改编它')
+  await waitUntil(() => musicPanel().querySelector('#music-reference') !== null)
+  await tick(120)
+  const coverSent = await submitMusic()
+  assert.equal(coverSent.play, 'cover')
+  assert.equal(coverSent.sourceEntryId, 'entry-plain', '改编 chains to the same entry')
+})
+
+await check('M3 a scored entry mixes twice: a failure keeps the buttons, success returns to its canvas', async () => {
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  await selectMusicEntry('镜头一配乐')
+  await waitForSelector(view, '[data-music-mix]')
+  assert.ok(buttonWithText(musicPanel(), '保留原声合成 · 免费') !== undefined, 'mix is offered')
+  assert.ok(buttonWithText(musicPanel(), '替换原声合成 · 免费') !== undefined, 'replace is offered')
+
+  musicState.mixError = { code: 'bgm-encode-failed', message: 'ffmpeg 退出码 1：No such filter' }
+  buttonWithText(musicPanel(), '保留原声合成 · 免费').dispatchEvent(click())
+  const failed = await waitUntil(() => (musicPanel().textContent ?? '').includes('配乐已生成，合成失败'))
+  assert.ok(failed, 'a failed mix says the score is already generated')
+  assert.ok((musicPanel().textContent ?? '').includes('ffmpeg 退出码 1'), 'the failing step is named')
+
+  musicState.mixError = null
+  const retry = buttonWithText(musicPanel(), '替换原声合成 · 免费')
+  assert.ok(retry !== undefined && retry.disabled === false, 'the buttons stay usable after a failure')
+  retry.dispatchEvent(click())
+  await waitUntil(() => musicState.mixes.length > 0)
+  await tick(300)
+
+  assert.deepEqual(musicState.mixAttempts.map(entry => entry.mode), ['mix', 'replace'], 'one attempt per click, one mode each')
+  assert.equal(musicState.mixAttempts[0].musicEntryId, 'entry-scored')
+  assert.equal('videoUrl' in musicState.mixAttempts[0], false, 'the client never names the clip')
+  // Success puts the new clip back on the canvas the score was written for.
+  await waitForSelector(view, '[data-canvas-workspace]')
+  const sawClip = await waitUntil(() => (canvasSaves.at(-1)?.nodes ?? [])
+    .some(entry => entry.type === 'video' && (entry.metadata?.video?.url ?? '').includes('clip-scored')))
+  assert.ok(sawClip, `the canvas saved the scored clip (saves: ${canvasSaves.length})`)
+  const importedClip = canvasSaves.at(-1)?.nodes.find(entry => entry.type === 'video' && (entry.metadata?.video?.url ?? '').includes('clip-scored'))
+  assert.ok(importedClip !== undefined, 'the scored clip became a video node on the canvas')
+})
+
+await check('M4 a clip node starts video-bgm: no lyric editor, and the submit carries the clip', async () => {
+  canvasDocument.nodes = [
+    ...canvasDocument.nodes.filter(entry => entry.type !== 'video'),
+    {
+      id: 'node-clip', type: 'video', title: '镜头一', x: 0, y: 400, width: 240, height: 160,
+      metadata: { status: 'success', video: { url: '/api/dsh-imagegen/video/file/clip-one-0.mp4', mime: 'video/mp4', duration: 10 } },
+    },
+  ]
+  canvasDocument.connections = []
+  await remountCanvas()
+  await waitForSelector(view, '[data-node-id="node-clip"]')
+  const node = view.querySelector('[data-node-id="node-clip"]')
+  const bgm = [...node.querySelectorAll('button')]
+    .find(entry => (entry.getAttribute('aria-label') ?? entry.getAttribute('title') ?? '') === '配乐')
+  assert.ok(bgm !== undefined, 'the clip hover toolbar offers 「配乐」')
+  bgm.dispatchEvent(click())
+
+  await waitForSelector(view, '[data-music-workspace]')
+  await waitForSelector(view, '[data-video-bgm-source]')
+  const text = musicPanel().textContent ?? ''
+  assert.ok(text.includes('给视频配乐'), 'the form is the video-bgm one, not 写歌')
+  assert.equal(view.querySelector('#music-lyrics'), null, 'video-bgm offers no lyric editor')
+  assert.equal(view.querySelector('#music-abc'), null, 'video-bgm offers no score editor')
+  assert.ok(text.includes('镜头一'), 'the source clip is named')
+  assert.ok(text.includes('10 秒'), 'the recorded clip length is shown')
+  assert.ok(text.includes('检查不通过不会产生费用'), 'the free preflight is promised before paying')
+
+  musicState.submitError = { code: 'video-too-long', message: '视频 301.4 秒，超过 300 秒上限：请先剪出一段再来配乐' }
+  await fillMusicPrompt('温暖的弦乐铺底，中速')
+  submitMusic().catch(() => {})
+  const refused = await waitUntil(() => (musicPanel().textContent ?? '').includes('未产生费用'))
+  assert.ok(refused, 'a refused video score is reported as free')
+  assert.ok((musicPanel().textContent ?? '').includes('超过 300 秒'), 'the refusal names the reason')
+  musicState.submitError = null
+  musicState.submits.length = 0
+
+  const sent = await submitMusic()
+  assert.equal(sent.play, 'video-bgm', 'the submit is a video score')
+  assert.equal(sent.targetVideo.url, '/api/dsh-imagegen/video/file/clip-one-0.mp4')
+  assert.equal(sent.targetVideo.canvasId, 'canvas-one', 'the canvas lineage travels with the request')
+  assert.equal('lyrics' in sent, false, 'no lyrics are sent for a video score')
+})
+
+await check('M5 the music workbench still exposes no model picker or model name', async () => {
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  const panel = musicPanel()
+  assert.equal(panel.querySelector('select'), null, 'no model dropdown')
+  assert.equal(/music2|ace-step|minimax-music3/i.test(panel.textContent ?? ''), false, 'no engine name reaches the user')
 })
 
 /* ---------------------------------------------------------------- teardown */

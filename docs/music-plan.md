@@ -1,6 +1,6 @@
 # 「音乐」模块设计与验收方案
 
-> 状态：音乐本体（写歌/配乐/改编/改谱）已实现；本文保留产品判断、实测证据与早期设计脉络。跨媒介收尾（音乐进画布、版本链、给视频配乐合成）以 [music-cross-media-plan.md](./music-cross-media-plan.md) 为当前执行文档。
+> 状态：音乐本体（写歌/配乐/改编/改谱）已实现；跨媒介部分（音乐进画布、版本链、给视频配乐与本地合成）也在 1.35.0-suanli.3 实现完毕。本文保留产品判断、实测证据与早期设计脉络；跨媒介片段的施工依据与实施记录见 [music-cross-media-plan.md](./music-cross-media-plan.md)。
 >
 > 网关模型：`music2`（YuE2）、`ace-step`（ACE-Step 1.5）、`minimax-music3`。
 

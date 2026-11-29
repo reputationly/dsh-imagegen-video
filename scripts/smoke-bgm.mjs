@@ -122,7 +122,7 @@ await check('B6 the fallback chain drops the limiter instead of changing levels'
   const fallback = argsOf({ limiter: 'volume', plan: plan({ videoHasAudio: true }) })
   const filter = filterOf(fallback)
   assert.equal(/alimiter/.test(filter), false, 'the retry must not name a filter the build lacks')
-  assert.match(filter, /normalize=0,volume=1\.0\[aout\]$/)
+  assert.match(filter, /normalize=0,volume=0\.9\[aout\]$/, 'the substitute attenuates instead of pretending to limit')
 })
 
 await check('B7 only copy-compatible pictures are accepted', async () => {

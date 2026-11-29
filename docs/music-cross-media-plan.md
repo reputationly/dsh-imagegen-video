@@ -3,6 +3,8 @@
 > 这份文档是当前创作插件的**交接任务书**。先读它，再读 `docs/music-plan.md`。两者冲突时，以本文件的“当前状态”和“收尾范围”为准；`music-plan.md` 里早期并行设计、旧 UI 草案和未修正的宣传性表述只当背景。
 >
 > 本文件的协议、字段和接缝已在 2026-11-29 逐条对代码核对过（正文里带文件:行号的都是核对点）。行号会随改动漂移，**以函数名/符号名为准**；如果你读到某处代码和本文不符，先按符号名找，再回来改这份文档。
+>
+> **状态：N1–N3 已按本文实现并自测完毕（1.35.0-suanli.3）。** 下面第 0–9 节保留为施工说明与验收依据；实现与本文的差异、验收结果和剩余风险见文末 **§10 实施记录**。
 
 ## 0. 当前结论：插件还没有开发完
 
@@ -736,3 +738,46 @@ DSH_ASAR_DIR=/tmp/dshnative/dsh/node_modules node scripts/verify-native-ui.mjs
 5. 工作区 `git status` 是否干净。
 6. 仍未覆盖的风险，不要只写“全部完成”。
 7. 本文与代码不符的地方（行号漂移、描述过期、你改了判断的地方）。这份文档是交接件，你踩过的坑不写回来，下一个人会重踩一遍。
+
+## 10. 实施记录（1.35.0-suanli.3）
+
+### 10.1 提交
+
+| Slice | commit | 内容 |
+|---|---|---|
+| A | `0c311ee` | 音乐历史一键放到画布（路由 + 客户端 import 分支 + smoke-music M8） |
+| B | `67797c2` | 版本链（parent/root/generation、pending 往返、面板版次 UI、M9/M10） |
+| C | `6b5bdec` | video-bgm 表单与付费前预检（`clip-bgm` probe 半层、两个入口、M11） |
+| D | `b7f0e96` | 本地合成（`mixVideo` 路由、`publishVideoBytes`、合成 UI、`smoke-bgm.mjs`） |
+| E | 本次文档提交 | 交互级回归（`smoke-panel-interactions.mjs` 的 M1–M5）、版本号/CHANGELOG/发行说明 |
+
+### 10.2 与本文的偏差（都是有意为之）
+
+1. **目标时长取整数秒**：本文写 `max(5, ceil(实测×10)/10)`，实现是 `max(5, ceil(实测))`。理由：ACE-Step 的 `audio_duration` 只有整数证据（15/30），而本地 `atrim`/`-stream_loop` 本来就吸收余量，发小数没有收益、只有未知风险。
+2. **retry 也跑付费前预检**：本文只要求在 `submit` 前检查。重试是第二次付费，视频可能已经不在、ffmpeg 可能已卸载，所以 `MUSIC_API.retry` 走同一个 `prepareVideoScore`，失败直接返回错误码而不入队。
+3. **合成产物写 `canvas.canvasId`，不写 `nodeId`**：`claimableClips` 会按 `entry.canvas.nodeId` 精确认领，写进源节点 id 等于声明"这条新片属于源节点"。产物只记画布归属，并给 `prompt` 一个 `配乐合成 · …` 前缀，让"无 nodeId 时的四字段兜底"不易误配。
+4. **没有单独的「试听配乐」按钮**：结果区本来就有播放器（`<audio controls>`），再放一个只会重复。合成区块直接给两个合成按钮。
+5. **`MusicPanel` 内部保留一份 `bgmTarget`**：parent 的 `videoTarget` 仍是一次性语义（返回音乐页不会莫名停在 video-bgm），但表单在打开期间需要来源，所以 adopt 之后存在面板自己的 state 里，切到别的玩法才清空。`editTaskParams` 也会把它恢复，否则"修改参数重试"会因缺 target 被宿主拒绝。
+6. **测试落点**：N1 的客户端请求形状没有单独新建脚本，按本文允许的"等价 harness"写进 `smoke-panel-interactions.mjs`；`verify-script-entries` 认的是 package.json 里真实执行的命令，新增的只有 `smoke-bgm.mjs`。
+7. **`publish` 采用第二条路**：没有给 `ClipComposer.publish` 加参数，而是抽出 `publishVideoBytes()`，拼接与配乐共用；拼接的 16:9 / 1280×720 行为不变。
+
+### 10.3 验收结果
+
+| 命令 | 结果 |
+|---|---|
+| `pnpm typecheck` | 通过 |
+| `pnpm build` | 通过 |
+| `node scripts/smoke-music.mjs` | 13 项通过（新增 M8 画布导入、M9 版本链、M10 pending 往返、M11 付费前预检） |
+| `node scripts/smoke-bgm.mjs` | 12 项通过（argv 逐项断言 + 注入假 mixer 的路由检查） |
+| `node scripts/smoke-panel-interactions.mjs` | P0–P13 + M1–M5 全通过 |
+| `pnpm test` | 全量通过 |
+| 真实 ffmpeg（本机 8.1.2，额外验证，非必跑） | 3s 有声视频 `mix` → 3.00s / 640×360 / h264+aac；2.4s 竖屏 `replace` → 2.40s / 360×640；1s 配乐循环填满 3s |
+
+**没有做真实付款验收**：没有跑 ¥0.8 的 video-bgm 真实生成。上游 body 形状由 M11 断言（`t2m` + `audio_duration` + 无歌词无参考音频），但"ACE-Step 对整数目标时长的实际贴合度"仍只有历史证据。
+
+### 10.4 剩余风险
+
+1. **HEVC 直接拷贝合成**：门禁按本文放行 h264/hevc，但浏览器能否播放取决于平台解码支持（Chrome 在部分平台不支持 mp4 里的 HEVC）。用户可能拿到一条"合成成功、面板里放不出来"的视频。
+2. **`mode: 'compose'` 的显示债务**：合成产物在视频历史与画布徽标里显示「拼接合成」（§3 第 11 条）。
+3. **300 秒边界**：拒绝阈值按 ffprobe 实测，`>300` 才拒；正好 300s 的视频会生成 300s 配乐，ACE-Step 侧是否有隐性上限未验证。
+4. **未做自由配对**：合成只能对"这条配乐当初为哪段视频写的"生效（§3 第 10 条），这是范围决定。

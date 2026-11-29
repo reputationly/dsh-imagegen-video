@@ -149,6 +149,14 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
    * it says "I continued from that one", never "this content resembles that one".
    */
   const [sourceEntryId, setSourceEntryId] = useState<string | undefined>(undefined)
+  /**
+   * The clip this form is scoring, kept locally after adoption.
+   *
+   * The parent's `videoTarget` is one-shot (returning to the music tab must not
+   * drop the user back into video-bgm), but the form still needs the clip while
+   * it is open — including across a "修改参数重试" of a failed task.
+   */
+  const [bgmTarget, setBgmTarget] = useState<MusicVideoTarget | undefined>(undefined)
   /** Which (entry, mode) pair is currently mixing, if any. Free, but not instant. */
   const [mixing, setMixing] = useState<{ entryId: string; mode: 'mix' | 'replace' } | null>(null)
   /** Mixing is local and repeatable; a failure keeps the buttons and says why. */
@@ -172,7 +180,9 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       play,
       tier: play === 'song' ? tier : undefined,
       prompt: prompt.trim(),
-      ...play === 'instrumental' ? {} : { lyrics },
+      // A video score carries no lyrics at all: not even an empty string, so the
+      // wire payload matches what the mode means.
+      ...play === 'instrumental' || play === 'video-bgm' ? {} : { lyrics },
       ...instrumental || play === 'instrumental' ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
@@ -185,9 +195,9 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       ...play === 'cover' && coverMode === 'fast' && numericInput(coverStrength) !== undefined ? { coverStrength: numericInput(coverStrength) } : {},
       ...play === 'score' ? { abc } : {},
       ...sourceEntryId === undefined ? {} : { sourceEntryId },
-      ...play === 'video-bgm' && videoTarget !== undefined ? { targetVideo: videoTarget } : {},
+      ...play === 'video-bgm' && bgmTarget !== undefined ? { targetVideo: bgmTarget } : {},
     }
-  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc, sourceEntryId, videoTarget])
+  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc, sourceEntryId, bgmTarget])
   const route = useMemo(() => routeMusic(draft), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
@@ -244,6 +254,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
   useEffect(() => {
     if (videoTarget === undefined) return
     setPlay('video-bgm')
+    setBgmTarget(videoTarget)
     setTier('standard')
     setLyrics('')
     setInstrumental(false)
@@ -399,7 +410,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
         return
       }
     }
-    if (play === 'video-bgm' && videoTarget === undefined) {
+    if (play === 'video-bgm' && bgmTarget === undefined) {
       // Without a clip there is no length to write to, and the host would refuse
       // it after the click. Say so before the form looks submittable.
       setError(tt('music.error.needVideoTarget'))
@@ -419,7 +430,10 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       await api.musicTaskSubmit(draft)
       await refreshTasks()
     } catch (cause) {
-      setError(errorMessage(cause))
+      // A refused video score never reached the engine, and the user must be able
+      // to tell that from a failed render of something they paid for.
+      const message = errorMessage(cause)
+      setError(play === 'video-bgm' ? `${message}（${tt('music.video.notCharged')}）` : message)
     } finally {
       setBusy(false)
     }
@@ -452,6 +466,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     setAbc(request.abc ?? '')
     setOriginalAbc(request.abc ?? '')
     setSourceEntryId(request.sourceEntryId)
+    setBgmTarget(request.targetVideo)
     setError(null)
   }
   const removeEntry = async (id: string): Promise<void> => {
@@ -491,7 +506,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     try { setHistory(await api.musicHistoryClear()); setSelectedId(null) } catch (cause) { setError(errorMessage(cause)) }
   }
 
-  const hasVideoTarget = videoTarget !== undefined || play === 'video-bgm'
+  const hasVideoTarget = bgmTarget !== undefined || play === 'video-bgm'
   const modes = [
     { id: 'song', name: tt('music.mode.song'), hint: tt('music.mode.songHint'), enabled: true },
     { id: 'instrumental', name: tt('music.mode.instrumental'), hint: tt('music.mode.instrumentalHint'), enabled: true },
@@ -507,7 +522,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       <nav className={css.modeRail} aria-label={tt('music.nav')}> 
         <h2 className={css.railTitle}>{tt('music.nav')}</h2>
         {modes.map(mode => (
-          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : mode.id === 'video-bgm' ? tt('music.mode.videoBgmNeedsVideo') : tt('music.mode.coming')} onClick={() => { if (mode.enabled) { setPlay(mode.id as MusicPlay); setSourceEntryId(undefined) } }}>
+          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : mode.id === 'video-bgm' ? tt('music.mode.videoBgmNeedsVideo') : tt('music.mode.coming')} onClick={() => { if (mode.enabled) { setPlay(mode.id as MusicPlay); setSourceEntryId(undefined); if (mode.id !== 'video-bgm') setBgmTarget(undefined) } }}>
             <span className={css.modeName}>{mode.name}</span>
             <span className={css.modeHint}>{mode.hint}</span>
           </button>
@@ -524,19 +539,20 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
           {play === 'video-bgm' ? (
             <div className={css.field} data-video-bgm-source="">
               <div className={css.label}>{tt('music.video.source')}</div>
-              {videoTarget === undefined ? (
+              {bgmTarget === undefined ? (
                 <div className={css.hint}>{tt('music.mode.videoBgmNeedsVideo')}</div>
               ) : (
                 <>
                   <div className={css.referenceSummary} data-ready="true">
-                    {videoTarget.title ?? tt('music.video.source')}
+                    {bgmTarget.title ?? tt('music.video.source')}
                     {' · '}
-                    {videoTarget.durationSeconds === undefined
+                    {bgmTarget.durationSeconds === undefined
                       ? tt('music.video.durationUnknown')
-                      : tt('music.video.duration', { seconds: Math.round(videoTarget.durationSeconds * 10) / 10 })}
+                      : tt('music.video.duration', { seconds: Math.round(bgmTarget.durationSeconds * 10) / 10 })}
                   </div>
                   <div className={css.hint}>{tt('music.video.localOnly')}</div>
-                  {videoTarget.durationSeconds !== undefined && videoTarget.durationSeconds < 5 ? (
+                  <div className={css.hint}>{tt('music.video.preflightFree')}</div>
+                  {bgmTarget.durationSeconds !== undefined && bgmTarget.durationSeconds < 5 ? (
                     <div className={css.hint}>{tt('music.video.shortHint', { min: 5 })}</div>
                   ) : null}
                 </>

@@ -286,7 +286,11 @@ export function buildBgmMixArgs(input: BgmMixInput): string[] {
   const filter = input.plan.mixed
     ? `[0:a]aformat=sample_rates=${MIX_SAMPLE_RATE}:channel_layouts=stereo,volume=${BGM_ORIGINAL_VOLUME}[orig];`
       + `[1:a]${audioChain},volume=${BGM_MUSIC_VOLUME}[bgm];`
-      + `[orig][bgm]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0${limiter === 'alimiter' ? ',alimiter=limit=0.95' : ''},volume=1.0[aout]`
+      // The limiter is the last stage: it is what keeps a loud original plus a
+      // 40% score from clipping. When the build lacks `alimiter`, the substitute
+      // has to attenuate on purpose (a plain `volume=1.0` there would be a
+      // limiter in name only).
+      + `[orig][bgm]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0${limiter === 'alimiter' ? ',alimiter=limit=0.95' : ',volume=0.9'}[aout]`
     : `[1:a]${audioChain},volume=1.0[aout]`
   return [
     '-hide_banner',
