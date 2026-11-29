@@ -73,9 +73,10 @@ function submitLabel(play: MusicPlay, price: string): string {
 }
 
 
-function audioDownloadName(title: string): string {
+function audioDownloadName(title: string, mediaType: string): string {
   const stem = title.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').slice(0, 80) || 'music'
-  return `${stem}.mp3`
+  const extension = mediaType.includes('wav') ? 'wav' : mediaType.includes('ogg') ? 'ogg' : mediaType.includes('mp4') || mediaType.includes('aac') ? 'm4a' : 'mp3'
+  return `${stem}.${extension}`
 }
 
 type NativeFileSaver = {
@@ -141,7 +142,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       play,
       tier: play === 'song' ? tier : undefined,
       prompt: prompt.trim(),
-      ...play === 'instrumental' ? {} : { lyrics },
+      ...play === 'song' ? { lyrics } : {},
       ...instrumental || play === 'instrumental' ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
@@ -391,7 +392,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const blob = await response.blob()
       const objectUrl = URL.createObjectURL(blob)
-      const name = audioDownloadName(title)
+      const name = audioDownloadName(title, blob.type || 'audio/mpeg')
       const native = nativeFileSaver()
       try {
         if (native !== undefined) {
