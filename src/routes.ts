@@ -22,7 +22,8 @@ import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
 import { appendHistory, clearHistory, listHistory, readHistoryImage, removeHistory } from './history-store.ts'
 import { clearVideoHistory, drainVideoPosters, listVideoHistory, readVideoFile, removeVideoHistory } from './video-store.ts'
-import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory } from './music-store.ts'
+import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory, updateMusicLyricTiming } from './music-store.ts'
+import { alignLyrics } from './music-lyric-align.ts'
 import { routeMusic, validateMusicIntent } from './music-model-catalog.ts'
 import { aspectRatioOf, bgmDurationPlan, ClipBgmError, createClipBgmMixer, measuredTarget, planVideoBgm, type ClipBgmMixer } from './clip-bgm.ts'
 import { publishVideoBytes } from './clip-compose.ts'
@@ -249,6 +250,19 @@ export interface ImageGenRoutesDeps {
     clear: () => Promise<VideoHistoryEntry[]>
     readFile: (file: string) => Promise<{ path: string; size: number; mime: string } | undefined>
   }
+  /**
+   * Optional local speech recognition for lyric alignment, structurally typed:
+   * the experimental speech service is never a compile-time dependency here.
+   */
+  speech?: () => {
+    listProviders: () => readonly { id: string }[]
+    snapshot: () => {
+      providers: readonly { id: string; preparation: { phase: string; completedBytes?: number; totalBytes?: number } }[]
+      selection: { providerId: string; language: string }
+    }
+    transcribe: (spec: unknown, signal: AbortSignal) => Promise<{ text: string; segments?: readonly { start: number; end: number; text: string; tokens: readonly { t: number; token: string }[] }[] }>
+    resolve: (request: { audio: Uint8Array; language: string; timestamps: boolean }) => unknown
+  } | undefined
   /** Overrideable music history backend, primarily for host integration tests. */
   music?: {
     list: () => Promise<MusicHistoryEntry[]>
@@ -851,6 +865,14 @@ function imageFileFrom(rawUrl: string | undefined, basePath: string, allowUrlRef
     if (segment === '.' || segment === '..' || (segment === '' && !isUrlRef)) return undefined
   }
   return file
+}
+
+
+/** Readiness row of the provider the user would transcribe with: the selection, or the first. */
+function speechProviderRow(speech: NonNullable<ReturnType<NonNullable<ImageGenRoutesDeps['speech']>>>):
+  { id: string; preparation: { phase: string; completedBytes?: number; totalBytes?: number } } | undefined {
+  const snap = speech.snapshot()
+  return snap.providers.find(row => row.id === snap.selection.providerId) ?? snap.providers[0]
 }
 
 /** Audio container suffixes for the MIME types the music store writes. */
@@ -3237,6 +3259,105 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (!guard(req, res, 'POST')) return
         try { writeJson(res, 200, { ok: true, entries: await music.clear() }) }
         catch (error) { writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) }) }
+      },
+    },
+    // ------------------------------------------------------- lyric timing
+    {
+      kind: 'exact', path: MUSIC_API.lyricsTimingStatus,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const speech = deps.speech?.()
+        if (speech === undefined) { writeJson(res, 200, { ok: true, available: false }); return }
+        const provider = speechProviderRow(speech)
+        if (provider === undefined) { writeJson(res, 200, { ok: true, available: false }); return }
+        writeJson(res, 200, { ok: true, available: true, providerId: provider.id,
+          phase: provider.preparation.phase,
+          completedBytes: provider.preparation.completedBytes, totalBytes: provider.preparation.totalBytes })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.lyricsTiming,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        if (body === undefined) { writeJson(res, 200, { ok: false, code: 'too-large', message: '请求体过大或不是有效的 JSON' }); return }
+        const entryId = typeof body?.entryId === 'string' ? body.entryId : ''
+        if (entryId === '') { writeJson(res, 200, { ok: false, code: 'bad-request', message: 'entryId is required' }); return }
+        const entries = await music.list()
+        const entry = entries.find(row => row.id === entryId)
+        if (entry === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'entry not found' }); return }
+        // Offset-only save: the manual 提前/延后 shift, no re-alignment.
+        if (typeof body?.offsetSeconds === 'number' && !Array.isArray(body?.segments)) {
+          const existing = entry.lyricTiming
+          if (existing === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'entry has no lyric timing' }); return }
+          if (!Number.isFinite(body.offsetSeconds)) { writeJson(res, 200, { ok: false, code: 'bad-request', message: 'offsetSeconds must be finite' }); return }
+          const offsetSeconds = Math.max(-30, Math.min(30, body.offsetSeconds))
+          const updated = await updateMusicLyricTiming(entryId, { ...existing, offsetSeconds })
+          writeJson(res, 200, { ok: true, entries: updated, lyricTiming: { ...existing, offsetSeconds } })
+          return
+        }
+        // Align + persist from client-collected segments.
+        if (entry.lyrics === undefined || entry.lyrics.trim() === '') {
+          writeJson(res, 200, { ok: false, code: 'no-lyrics', message: '该作品没有歌词' })
+          return
+        }
+        const rawSegments = Array.isArray(body?.segments) ? body.segments as { start?: unknown; end?: unknown; text?: unknown; tokens?: unknown }[] : []
+        const validShape = rawSegments.length > 0 && rawSegments.length <= 4000 && rawSegments.every(segment =>
+          typeof segment?.start === 'number' && Number.isFinite(segment.start)
+          && typeof segment.end === 'number' && Number.isFinite(segment.end)
+          && typeof segment.text === 'string' && segment.text.length <= 2000
+          && Array.isArray(segment.tokens) && segment.tokens.length <= 4000
+          && (segment.tokens as { t?: unknown; token?: unknown }[]).every(token =>
+            typeof token?.t === 'number' && Number.isFinite(token.t) && typeof token.token === 'string' && token.token.length <= 64))
+        if (!validShape) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'segments with finite start/end/timestamps are required' })
+          return
+        }
+        const speech = deps.speech?.()
+        const providerId = speech !== undefined ? speechProviderRow(speech)?.id ?? 'unknown' : 'unknown'
+        const segments = rawSegments.map(segment => ({
+          start: segment.start as number, end: segment.end as number, text: segment.text as string,
+          tokens: (segment.tokens as { t: number; token: string }[]).map(token => ({ t: token.t, token: token.token })),
+        }))
+        try {
+          const alignment = alignLyrics(entry.lyrics, segments)
+          const timing = { source: 'asr' as const, providerId, createdAt: Date.now(),
+            matchedRatio: alignment.matchedRatio, offsetSeconds: 0, lines: alignment.lines.map(line => ({ ...line })) }
+          const updated = await updateMusicLyricTiming(entryId, timing)
+          writeJson(res, 200, { ok: true, entries: updated, lyricTiming: timing })
+        } catch (error) { writeJson(res, 200, { ok: false, code: 'transcribe-failed', message: messageOf(error) }) }
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.lyricsTimingTranscribe,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        if (body === undefined) { writeJson(res, 200, { ok: false, code: 'too-large', message: '音频分片过大或不是有效的 JSON' }); return }
+        const entryId = typeof body?.entryId === 'string' ? body.entryId : ''
+        const offsetSeconds = typeof body?.offsetSeconds === 'number' && Number.isFinite(body.offsetSeconds) ? body.offsetSeconds : undefined
+        const wavBase64 = typeof body?.wavBase64 === 'string' ? body.wavBase64 : ''
+        if (entryId === '' || offsetSeconds === undefined || wavBase64 === '') {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'entryId, offsetSeconds and wavBase64 are required' })
+          return
+        }
+        const speech = deps.speech?.()
+        if (speech === undefined) { writeJson(res, 200, { ok: false, code: 'speech-unavailable', message: '本地语音识别不可用' }); return }
+        const entry = (await music.list()).find(row => row.id === entryId)
+        if (entry === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'entry not found' }); return }
+        const cjk = ((entry.lyrics ?? '').match(/[\u4e00-\u9fff]/g) ?? []).length
+        const latin = ((entry.lyrics ?? '').match(/[A-Za-z]/g) ?? []).length
+        const language = cjk >= latin ? 'zh' : 'auto'
+        try {
+          const wav = Buffer.from(wavBase64, 'base64')
+          const spec = speech.resolve({ audio: wav, language, timestamps: true })
+          const transcript = await speech.transcribe(spec, new AbortController().signal)
+          const segments = (transcript.segments ?? []).map(segment => ({
+            start: segment.start + offsetSeconds, end: segment.end + offsetSeconds, text: segment.text,
+            tokens: segment.tokens.map(token => ({ t: token.t + offsetSeconds, token: token.token })),
+          }))
+          writeJson(res, 200, { ok: true, segments })
+        } catch (error) { writeJson(res, 200, { ok: false, code: 'transcribe-failed', message: messageOf(error) }) }
       },
     },
     // -------------------------------------------------- score → new clip

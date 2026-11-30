@@ -338,6 +338,10 @@ export const MUSIC_API = {
   canvasImport: '/api/dsh-imagegen/music/canvas-import',
   /** Mix a generated score onto the video it was written for, locally and for free. */
   mixVideo: '/api/dsh-imagegen/music/mix-video',
+  /** ASR lyric alignment: readiness, transcription submission and the manual time offset. */
+  lyricsTiming: '/api/dsh-imagegen/music/lyrics-timing',
+  lyricsTimingStatus: '/api/dsh-imagegen/music/lyrics-timing/status',
+  lyricsTimingTranscribe: '/api/dsh-imagegen/music/lyrics-timing/transcribe',
 } as const
 
 /**
@@ -1079,6 +1083,17 @@ export interface MusicGenerateResult {
 }
 
 /** One row of the persistent music history. */
+/** ASR-derived timing for the lyrics of one entry, in seconds on the song's own clock. */
+export interface MusicLyricTiming {
+  readonly source: 'asr'
+  readonly providerId: string
+  readonly createdAt: number
+  readonly matchedRatio: number
+  /** Manual shift in seconds: positive delays the highlight against the audio. */
+  readonly offsetSeconds: number
+  readonly lines: readonly { readonly index: number; readonly start: number; readonly matched: boolean }[]
+}
+
 export interface MusicHistoryEntry {
   id: string
   createdAt: number
@@ -1110,6 +1125,8 @@ export interface MusicHistoryEntry {
   rootId?: string
   /** Read as `generation ?? 1`; only derived takes carry a value above 1. */
   generation?: number
+  /** ASR-measured lyric line starts; absent until aligned, empty lines when unalignable. */
+  lyricTiming?: MusicLyricTiming
   /**
    * The clip this score was written for, kept so the mix can still run after a
    * host restart — the paid score must never become "generate it again".

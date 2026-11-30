@@ -254,6 +254,26 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; entries: MusicHistoryEntry[] }>(response)).entries
   }
 
+  async musicLyricsTimingStatus(): Promise<{ available: boolean; providerId?: string; phase?: string; completedBytes?: number; totalBytes?: number }> {
+    const response = await fetch(MUSIC_API.lyricsTimingStatus, { method: 'POST' })
+    return await readEnvelope<{ ok: true; available: boolean; providerId?: string; phase?: string; completedBytes?: number; totalBytes?: number }>(response)
+  }
+
+  async musicLyricsTranscribe(entryId: string, chunk: { offsetSeconds: number; wavBase64: string }): Promise<readonly { start: number; end: number; text: string; tokens: readonly { t: number; token: string }[] }[]> {
+    const response = await fetch(MUSIC_API.lyricsTimingTranscribe, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId, ...chunk }) })
+    return (await readEnvelope<{ ok: true; segments: { start: number; end: number; text: string; tokens: readonly { t: number; token: string }[] }[] }>(response)).segments
+  }
+
+  async musicLyricsTiming(entryId: string, segments: readonly { start: number; end: number; text: string; tokens: readonly { t: number; token: string }[] }[]): Promise<MusicHistoryEntry[]> {
+    const response = await fetch(MUSIC_API.lyricsTiming, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId, segments }) })
+    return (await readEnvelope<{ ok: true; entries: MusicHistoryEntry[] }>(response)).entries
+  }
+
+  async musicLyricsTimingOffset(entryId: string, offsetSeconds: number): Promise<MusicHistoryEntry[]> {
+    const response = await fetch(MUSIC_API.lyricsTiming, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId, offsetSeconds }) })
+    return (await readEnvelope<{ ok: true; entries: MusicHistoryEntry[] }>(response)).entries
+  }
+
   /**
    * Mix one generated score onto the clip it was written for.
    *
