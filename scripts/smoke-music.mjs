@@ -730,68 +730,6 @@ await check('M12 a 200 that is really a web page is refused, not stored as music
   }
 })
 
-await check('M13 lyricTimeline times lines from the score vocal phrases', async () => {
-  // Q:1/4=60 with L:1/32: one tempo beat is 8 units = 1s; a 32-unit note is 4s.
-  const abc = `X:1
-T:
-M:4/4
-L:1/32
-Q:1/4=60
-V: Vocal clef=treble
-V: Ins clef=treble
-K:C
-% verse
-V: Vocal
-c32 z32 d32 z32 e32|
-V: Ins
-Z5|
-`
-  // Phrase-count match: three phrases at 0s / 8s / 16s map onto three lines.
-  const matched = host.lyricTimeline('[Verse]\na\nb\nc', abc, undefined)
-  assert.equal(matched.timed, true)
-  assert.deepEqual(matched.lines.map(line => Math.round(line.start * 10) / 10), [0, 8, 16])
-
-  // Count mismatch: two lines spread evenly across the vocal span [0, 20].
-  const spread = host.lyricTimeline('[Verse]\na\nb', abc, undefined)
-  assert.deepEqual(spread.lines.map(line => Math.round(line.start)), [0, 10])
-
-  // Rescale: a 40s audio over a 20s score doubles every time.
-  const scaled = host.lyricTimeline('[Verse]\na\nb\nc', abc, 40)
-  assert.deepEqual(scaled.lines.map(line => Math.round(line.start)), [0, 16, 32])
-})
-
-await check('M14 lyricTimeline skips instrumental sections and refuses bad input', async () => {
-  // The intro is all vocal rests: it must not claim the Verse lyric section;
-  // the first lyric line starts at the verse's first note, not at 0.
-  const abc = `X:1
-T:
-M:4/4
-L:1/32
-Q:1/4=60
-V: Vocal clef=treble
-V: Ins clef=treble
-K:C
-% intro
-V: Vocal
-z32 z32|
-V: Ins
-z16d'16|z32|
-% verse
-V: Vocal
-c32 z32 d32|
-V: Ins
-Z3|
-`
-  const out = host.lyricTimeline('[Verse]\nfirst line\nsecond line', abc, undefined)
-  assert.equal(out.timed, true)
-  // The intro swallows 64 vocal units (8s); the verse's first phrase starts there.
-  assert.equal(Math.round(out.lines[0].start), 8, `intro rests must shift the verse onset, got ${out.lines[0].start}`)
-
-  assert.equal(host.lyricTimeline('[Verse]\na', undefined, 10).timed, false, 'no score means untimed')
-  assert.equal(host.lyricTimeline('[Verse]\na', 'this is not abc at all', 10).timed, false, 'garbage means untimed')
-  assert.equal(host.lyricTimeline('[Verse]\na', 'X:1\nK:C\nz32|', 10).timed, false, 'a score with no vocal notes means untimed')
-  assert.equal(host.scoreDurationSeconds(abc) > 0, true, 'the score duration helper reads the same clock')
-})
 
 rmSync(dataRoot, { recursive: true, force: true })
 

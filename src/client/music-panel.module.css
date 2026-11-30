@@ -255,23 +255,54 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
 }
 
-.nowPlaying {
+.stageColumn {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   flex: 1 1 0;
-  padding: 22px;
+  padding: 16px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
+.stageHeader {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+}
+.stageHeading { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.stageTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.stageMeta { display: flex; gap: 8px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+
+.taskBanner {
+  flex: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  padding: 12px 16px;
+}
+.taskMetaInline { font-size: 10px; color: var(--dsw-alias-label-tertiary); }
+
 /* The column scrolls; its children keep their natural height. Without this
    flex compresses whatever carries `min-height: 0` (the hero did) below its
    content, which is how the player ended up painted at zero height. */
-.nowPlaying > * {
+.stageColumn > * {
   flex: none;
 }
 
@@ -287,12 +318,11 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   gap: 12px;
   box-shadow: none;
 }
-.heroKicker { font-size: 12px; color: var(--dsw-alias-label-tertiary); letter-spacing: 0.02em; }
 .heroTitle { margin: 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
-.heroMeta { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .hero audio { width: 100%; height: 42px; flex: none; }
 
 .emptyHero {
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
@@ -302,13 +332,6 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .emptyText { max-width: 420px; font-size: 13px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
 
 
-.taskCard,
-.detailCard {
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-layer-1);
-  padding: 13px;
-}
 .taskTop { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .taskTitle { font-size: 13px; font-weight: 750; }
 .taskStatus { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
@@ -324,28 +347,39 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   color: var(--dsw-alias-label-primary);
   font-size: 11px;
   cursor: pointer;
+  text-decoration: none;
 }
 .smallButton:hover { border-color: var(--dsw-alias-brand-primary); }
 
-.detailCard pre {
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 11px;
-  line-height: 1.55;
-  color: var(--dsw-alias-label-secondary);
+.drawerScrim {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-scrim);
+  background: var(--dsw-alias-bg-mask-1);
 }
-.detailCard summary { cursor: pointer; font-size: 12px; font-weight: 700; }
-
-.historyPane {
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-popover-raised);
+  width: min(360px, 90%);
   min-height: 0;
-  border-top: 1px solid var(--dsw-alias-border-l2);
-  flex: 0 1 38%;
-  min-height: 150px;
   background: var(--dsw-alias-bg-module-platform);
+  border-left: 1px solid var(--dsw-alias-border-l2);
+  box-shadow: var(--dsw-shadow-lv1);
   display: flex;
   flex-direction: column;
+  outline: none;
+  animation: drawerIn 160ms ease-out;
+}
+@keyframes drawerIn { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.drawerFooter {
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  display: flex;
+  justify-content: flex-end;
 }
 .historyHeader { padding: 15px 14px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .historyTitle { margin: 0; font-size: 14px; }
@@ -366,14 +400,62 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .historyCard audio { width: 100%; height: 32px; }
 .historyActions { display: flex; gap: 6px; flex-wrap: wrap; }
 
-.taskMeta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 10px; color: var(--dsw-alias-label-tertiary); }
-
 .spacedTop { margin-top: 10px; }
 .hintSpaced { margin-top: 8px; }
-.unsavedAudio { width: 100%; margin-top: 10px; }
 
 .detailActions { display: flex; justify-content: flex-end; margin: 8px 0; }
-.heroActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.heroPlayer { flex: 1 1 0; min-width: 0; }
+.hero {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.heroActions { display: flex; gap: 8px; align-items: center; flex: none; }
+.iconButton {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+.iconButton:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary); }
+.iconButton:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+
+.menuWrap { position: relative; display: inline-flex; }
+.menuList {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: var(--z-anchored-menu);
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-shadow-lv1);
+}
+.menuItem, .menuItemDanger {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  border-radius: var(--dsw-radius-sm);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.menuItem:hover, .menuItemDanger:hover { background: var(--dsw-alias-bg-layer-2); }
+.menuItemDanger { color: var(--dsw-alias-label-danger, #c03535); }
 
 .modeButton:focus-visible,
 .segmentChip:focus-visible,
@@ -447,16 +529,23 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   white-space: nowrap;
 }
 
-/* Karaoke lyrics: the panel scrolls inside itself, never the page. */
-.lyricsTitle { font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+/* Static lyrics: the panel fills the tab area and scrolls inside itself. */
 .lyricsScroll {
-  max-height: 260px;
+  flex: 1 1 0;
   overflow-y: auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-right: 4px;
+  padding: 8px 16px 24px;
+}
+.lyricsInner {
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
 }
 .lyricLineWrap { display: flex; flex-direction: column; }
 .lyricSection {
@@ -467,40 +556,98 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   color: var(--dsw-alias-label-tertiary);
 }
 .lyricLine {
-  border: 0;
-  background: transparent;
   padding: 2px 4px;
   margin: 0;
-  text-align: left;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-  border-radius: var(--dsw-radius-sm);
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
-  transition: color 160ms ease;
-}
-div.lyricLine { cursor: default; }
-.lyricLineActive {
-  color: var(--dsw-alias-brand-primary);
-  font-weight: 700;
 }
 
-/* The engraved score. */
-.scoreHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-.scoreEngrave { max-height: 380px; overflow-y: auto; min-height: 0; color: var(--dsw-alias-label-primary); }
+/* The engraved score: toolbar above, staves fill the tab and scroll inside. */
+.scoreTab { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.scoreToolbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 0 10px; flex-wrap: wrap; }
+.scoreEngrave { flex: 1 1 0; overflow-y: auto; min-height: 0; color: var(--dsw-alias-label-primary); }
+.scoreAbcText {
+  flex: 1 1 0;
+  overflow: auto;
+  min-height: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+  line-height: 1.55;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--dsw-alias-label-secondary);
+}
 .scoreEngraveHost { overflow: visible; }
 .scoreEngraveHost svg { max-width: 100%; }
 :global(.score-sounding) { fill: var(--dsw-alias-brand-primary) !important; stroke: var(--dsw-alias-brand-primary) !important; }
 :global(.score-cursor) { stroke: var(--dsw-alias-brand-primary); }
 
+/* The tab strip and the panel that fills the remaining stage height. */
+.tabArea {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
+}
+.tabList {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.tab {
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.tab:hover { color: var(--dsw-alias-label-primary); }
+.tabActive {
+  color: var(--dsw-alias-label-primary);
+  border-bottom-color: var(--dsw-alias-brand-primary);
+}
+.tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.tabPanel {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px 12px;
+  overflow: hidden;
+}
+.detailsPre {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--dsw-alias-label-secondary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .progressBar { animation: none; width: 100%; }
+  .drawer { animation: none; }
 }
 
 @media (max-width: 1120px) {
   .workspace { grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
-  .historyPane { max-height: 38%; }
 }
 
 @media (max-width: 780px) {
@@ -508,10 +655,10 @@ div.lyricLine { cursor: default; }
   /* In the narrow single-column layout the workspace itself scrolls. Children
      must keep their natural height; allowing flex to shrink them leaves the
      composer footer and history pane painted over the content below. */
+  .drawer { width: 100%; border-left: 0; }
   .modeRail, .composer, .stage { flex: none; }
   .modeRail { flex-direction: row; overflow-x: auto; padding: 8px; }
   .modeButton { min-width: 108px; }
   .composer, .stage { overflow: visible; }
-  .composerScroll, .nowPlaying { overflow: visible; flex: none; }
-  .historyPane { flex: none; max-height: none; }
+  .composerScroll, .stageColumn { overflow: visible; flex: none; }
 }

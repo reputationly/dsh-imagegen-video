@@ -19,6 +19,7 @@ export interface AudioPlayer {
   duration: number | undefined
   toggle: () => void
   play: () => void
+  pause: () => void
   seek: (seconds: number) => void
 }
 
@@ -94,6 +95,14 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
     }
   }, [])
 
+  const pause = useCallback(() => {
+    const element = elementRef.current
+    if (element === null) return
+    element.pause()
+    setPlaying(false)
+    setCurrentTime(element.currentTime)
+  }, [])
+
   return {
     audioRef: useCallback((element: HTMLAudioElement | null) => {
       if (elementRef.current !== null && elementRef.current !== element) {
@@ -115,6 +124,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
     duration,
     toggle,
     play,
+    pause,
     seek,
   }
 }

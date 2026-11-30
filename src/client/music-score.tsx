@@ -1,25 +1,25 @@
 /**
- * The ABC score drawn as notation, following the audio.
+ * The ABC score drawn as notation, with its own playback.
  *
  * Engraving is local through abcjs; nothing is fetched and no soundfont is
- * downloaded (there is deliberately no synth playback — the real audio is the
- * sound). While the song plays, the notes sounding at the player's clock are
- * marked and a cursor line sits before them; clicking a note seeks the audio
- * to that moment. abcjs times its note events at the score's own tempo, so cue
- * times are rescaled onto the real audio length exactly like the lyrics —
- * YuE2 writes tempo as conditioning, not as a hard grid.
+ * downloaded. 「播放乐谱」 plays the score through a small WebAudio synth
+ * (music-synth.ts) whose AudioContext clock is the only clock — the cursor
+ * and the sounding-note marks follow it, so what is marked is what is heard.
+ * Clicking a note starts playback at that note. Score playback and the song
+ * player are mutually exclusive: the parent pauses the song whenever
+ * `onPlaybackChange(true)` fires and stops the score when the song starts.
  *
  * Multi-measure rests (`Z4`) are expanded into whole-bar rests for the DRAWING
  * only: abcjs widens a line far past the panel when one voice holds a `Z4`
  * beside bars of notes in the other. The stored score keeps its `Z`.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 // The basic build carries engraving and note timings without the synth/editor
-// halves of the full index (no soundfont playback is out of scope by design),
-// which keeps roughly a megabyte of dead code out of the client bundle.
+// halves of the full index; playback here is our own WebAudio synth.
 import abcjs from 'abcjs/dist/abcjs-basic-min.js'
 import { tt } from './helpers.ts'
+import { ScoreSynth, type SynthNote } from './music-synth.ts'
 import css from './music-panel.module.css'
 
 const fraction = (text: string): number | null => {
@@ -62,13 +62,16 @@ interface Cue {
   top: number
   height: number
   elements: Element[]
+  notes: SynthNote[]
 }
 
 /**
- * Where each moment of the score is drawn and when it sounds. abcjs times its
- * events in milliseconds at the beat `setTiming` was given; converting through
- * whole notes at the score's own tempo puts them on the same clock the lyric
- * timing uses.
+ * Where each moment of the score is drawn, when it sounds, and which pitches
+ * it carries. abcjs times its events in milliseconds at the beat `setTiming`
+ * was given; converting through whole notes at the score's own tempo puts
+ * them on seconds. abcjs numbers instruments in voice declaration order —
+ * YuE2 declares `V: Vocal` first, so the lowest instrument number is the
+ * vocal line and sings sustained; the rest is plucked.
  */
 function scoreCues(tune: abcjs.TuneObject): Cue[] {
   const audio = tune.setUpAudio({})
@@ -78,13 +81,29 @@ function scoreCues(tune: abcjs.TuneObject): Cue[] {
   const timings = (tune as unknown as { noteTimings?: abcjs.NoteTimingEvent[] }).noteTimings ?? []
   return timings
     .filter(event => event.type === 'event' && event.left !== undefined && event.top !== undefined && event.height !== undefined)
-    .map(event => ({
-      at: (event.milliseconds / 1000) * wholesPerSecond * wholeSeconds,
-      left: event.left as number,
-      top: event.top as number,
-      height: event.height as number,
-      elements: (event.elements ?? []).flat() as Element[],
-    }))
+    .map(event => {
+      const at = (event.milliseconds / 1000) * wholesPerSecond * wholeSeconds
+      const secondsPerMeasure = (event.millisecondsPerMeasure / 1000) * wholesPerSecond * wholeSeconds
+      const pitches = event.midiPitches ?? []
+      const instruments = new Set(pitches.map(p => p.instrument))
+      const vocal = instruments.size > 0 ? Math.min(...instruments) : 0
+      const notes: SynthNote[] = pitches.map(p => ({
+        pitch: p.pitch,
+        start: at,
+        // abcjs hands pitch durations in measures (newer builds name the field
+        // durationInMeasures); converting to seconds uses the measure length.
+        duration: Math.max(0.1, (((p as { durationInMeasures?: number }).durationInMeasures ?? p.duration) as number) * secondsPerMeasure * 0.92),
+        voice: p.instrument === vocal ? 'vocal' as const : 'ins' as const,
+      }))
+      return {
+        at,
+        left: event.left as number,
+        top: event.top as number,
+        height: event.height as number,
+        elements: (event.elements ?? []).flat() as Element[],
+        notes,
+      }
+    })
     .sort((a, b) => a.at - b.at)
 }
 
@@ -119,68 +138,39 @@ function cursorLine(host: HTMLDivElement | null, kept: React.MutableRefObject<SV
   return line
 }
 
-export function MusicScoreView({ abc, currentTime, playing, scale, onSeek }: {
+/** What the parent uses to stop the score when the song starts. */
+export interface ScoreHandle {
+  stop: () => void
+}
+
+export function MusicScoreView({ abc, showAbcText, onToggleAbcText, onEditScore, downloadHref, downloadName, scoreRef, onPlaybackChange }: {
   abc: string
-  /** Audio clock in seconds. */
-  currentTime: number
-  playing: boolean
-  /** audioSeconds / scoreSeconds — the same rescale the lyrics use. */
-  scale: number
-  onSeek: (seconds: number) => void
+  showAbcText: boolean
+  onToggleAbcText: () => void
+  onEditScore: () => void
+  downloadHref: string
+  downloadName: string
+  scoreRef?: React.MutableRefObject<ScoreHandle | null>
+  /** true when score playback starts, false when it ends or is stopped. */
+  onPlaybackChange: (playing: boolean) => void
 }) {
   const host = useRef<HTMLDivElement | null>(null)
+  // The parent rebuilds its player object every render, so this prop changes
+  // identity constantly; callbacks must read it through a ref or the synth
+  // effect would tear down and recreate the AudioContext mid-playback.
+  const onPlaybackChangeRef = useRef(onPlaybackChange)
+  useEffect(() => { onPlaybackChangeRef.current = onPlaybackChange })
   const cuesRef = useRef<Cue[]>([])
   const cursor = useRef<SVGLineElement | null>(null)
   const shown = useRef(-1)
+  const synthRef = useRef<ScoreSynth | null>(null)
+  const playingRef = useRef(false)
+  const [playing, setPlaying] = useState(false)
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => {
-    const element = host.current
-    if (element === null) return
-    let rendered: abcjs.TuneObject[] = []
-    try {
-      element.innerHTML = ''
-      rendered = abcjs.renderAbc(element, engravedScore(abc), {
-        responsive: 'resize',
-        add_classes: true,
-        paddingtop: 4,
-        paddingbottom: 4,
-        paddingleft: 4,
-        paddingright: 4,
-        staffwidth: 720,
-        wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: 4 },
-        foregroundColor: 'currentColor',
-        selectionColor: 'currentColor',
-        clickListener: clicked => {
-          const drawn = new Set<Element>((clicked.abselem as { elemset?: Element[] } | undefined)?.elemset ?? [])
-          const cue = cuesRef.current.find(candidate => candidate.elements.some(part => drawn.has(part)))
-          if (cue !== undefined) onSeek(cue.at * scale)
-        },
-      }) as unknown as abcjs.TuneObject[]
-      const first = rendered[0]
-      const empty = first === undefined || first.lines.length === 0
-      cuesRef.current = empty ? [] : scoreCues(first)
-      cursor.current = null
-      shown.current = -1
-      setFailed(empty)
-    } catch {
-      cuesRef.current = []
-      setFailed(true)
-    }
-    return () => {
-      for (const el of host.current?.querySelectorAll('.score-sounding') ?? []) el.classList.remove('score-sounding')
-    }
-  // The listener closes over scale/onSeek, but re-engraving on every seek
-  // prop change is worse than reading them live.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abc])
-
-  // Follow the audio clock: mark the sounding notes and put the cursor before
-  // them. Score time = audio time / scale.
-  useEffect(() => {
-    if (!playing) return
-    const scoreTime = scale > 0 ? currentTime / scale : currentTime
-    const index = cueIndex(cuesRef.current, scoreTime)
+  /** Move the cursor and sounding marks to score time `seconds`. */
+  const paintCursor = useCallback((seconds: number): void => {
+    const index = cueIndex(cuesRef.current, seconds)
     if (index === shown.current) return
     const before = cuesRef.current[shown.current]
     for (const el of before?.elements ?? []) el.classList.remove('score-sounding')
@@ -199,13 +189,10 @@ export function MusicScoreView({ abc, currentTime, playing, scale, onSeek }: {
       line.setAttribute('y2', String(cue.top + cue.height))
       line.setAttribute('visibility', 'visible')
     }
-    // A new line of music scrolls into view inside the score's own container;
-    // notes on the same line never move anything. scrollIntoView would drag
-    // every outer scroller along, so the container's scrollTop is set by hand.
     if (before === undefined || before.top !== cue.top) {
       const note = cue.elements[0]
-      const scroller = host.current?.parentElement
-      if (note !== undefined && scroller !== null && scroller !== undefined) {
+      const scroller = host.current?.closest('[data-score-scroll]') as HTMLElement | null
+      if (note !== undefined && scroller != null) {
         const noteBox = note.getBoundingClientRect()
         const scrollerBox = scroller.getBoundingClientRect()
         if (noteBox.top < scrollerBox.top || noteBox.bottom > scrollerBox.bottom) {
@@ -214,12 +201,126 @@ export function MusicScoreView({ abc, currentTime, playing, scale, onSeek }: {
         }
       }
     }
-  }, [currentTime, playing, scale])
+  }, [])
+
+  const clearMarks = useCallback((): void => {
+    const cue = cuesRef.current[shown.current]
+    for (const el of cue?.elements ?? []) el.classList.remove('score-sounding')
+    shown.current = -1
+    cursor.current?.setAttribute('visibility', 'hidden')
+  }, [])
+
+  const finishPlayback = useCallback((notify: boolean): void => {
+    if (!playingRef.current) return
+    playingRef.current = false
+    setPlaying(false)
+    clearMarks()
+    if (notify) onPlaybackChangeRef.current(false)
+  }, [clearMarks])
+
+  useEffect(() => {
+    const created = new ScoreSynth()
+    created.onTick = seconds => {
+      if (playingRef.current) paintCursor(seconds)
+    }
+    created.onEnded = () => { finishPlayback(true) }
+    synthRef.current = created
+    return () => {
+      created.onEnded = null
+      created.onTick = null
+      created.stop(false)
+      synthRef.current = null
+    }
+  }, [paintCursor, finishPlayback])
+
+  const playFrom = useCallback((atSeconds: number): void => {
+    const synth = synthRef.current
+    if (synth === null) return
+    const notes = cuesRef.current.flatMap(cue => cue.notes)
+    if (notes.length === 0) return
+    clearMarks()
+    shown.current = -1
+    synth.play(notes, atSeconds)
+    if (!playingRef.current) {
+      playingRef.current = true
+      setPlaying(true)
+      onPlaybackChangeRef.current(true)
+    }
+  }, [clearMarks])
+
+  const stop = useCallback((): void => {
+    synthRef.current?.stop(false)
+    finishPlayback(true)
+  }, [finishPlayback])
+
+  useEffect(() => {
+    if (scoreRef !== undefined) scoreRef.current = { stop }
+    return () => {
+      if (scoreRef !== undefined) scoreRef.current = null
+    }
+  }, [scoreRef, stop])
+
+  useEffect(() => {
+    const element = host.current
+    if (element === null) return
+    try {
+      element.innerHTML = ''
+      const rendered = abcjs.renderAbc(element, engravedScore(abc), {
+        responsive: 'resize',
+        add_classes: true,
+        paddingtop: 4,
+        paddingbottom: 4,
+        paddingleft: 4,
+        paddingright: 4,
+        staffwidth: 720,
+        wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: 4 },
+        foregroundColor: 'currentColor',
+        selectionColor: 'currentColor',
+        clickListener: clicked => {
+          const drawn = new Set<Element>((clicked.abselem as { elemset?: Element[] } | undefined)?.elemset ?? [])
+          const cue = cuesRef.current.find(candidate => candidate.elements.some(part => drawn.has(part)))
+          if (cue !== undefined) playFrom(cue.at)
+        },
+      }) as unknown as abcjs.TuneObject[]
+      const first = rendered[0]
+      const empty = first === undefined || first.lines.length === 0
+      cuesRef.current = empty ? [] : scoreCues(first)
+      cursor.current = null
+      shown.current = -1
+      setFailed(empty)
+    } catch {
+      cuesRef.current = []
+      setFailed(true)
+    }
+    return () => {
+      synthRef.current?.stop(false)
+      playingRef.current = false
+      setPlaying(false)
+      for (const el of host.current?.querySelectorAll('.score-sounding') ?? []) el.classList.remove('score-sounding')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abc])
 
   return (
-    <div className={css.scoreEngrave} data-music-score="">
-      {failed ? <div className={css.warning}>{tt('music.score.unavailable')}</div> : null}
-      <div ref={host} className={css.scoreEngraveHost} />
+    <div className={css.scoreTab} data-music-score-panel="">
+      <div className={css.scoreToolbar}>
+        <button type="button" className={css.smallButton} data-score-play="" disabled={failed} onClick={() => { playing ? stop() : playFrom(0) }}>
+          {playing ? tt('music.score.stop') : tt('music.score.play')}
+        </button>
+        <button type="button" className={css.smallButton} onClick={onToggleAbcText} aria-pressed={showAbcText}>
+          {showAbcText ? tt('music.score.notationView') : tt('music.score.abcText')}
+        </button>
+        <button type="button" className={css.smallButton} onClick={onEditScore}>{tt('music.scoreEdit')}</button>
+        <a className={css.smallButton} href={downloadHref} download={downloadName}>{tt('music.scoreDownload')}</a>
+      </div>
+      {showAbcText ? (
+        <pre className={css.scoreAbcText} data-score-scroll="">{abc}</pre>
+      ) : (
+        <div className={css.scoreEngrave} data-music-score="" data-score-scroll="">
+          {failed ? <div className={css.warning}>{tt('music.score.unavailable')}</div> : null}
+          <div ref={host} className={css.scoreEngraveHost} />
+        </div>
+      )}
     </div>
   )
 }

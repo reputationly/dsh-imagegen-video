@@ -207,14 +207,18 @@ const MEASURE = `(() => {
     }
   }
 
-  // The score is engraved as notation: an SVG with real note elements.
-  const scoreHost = workspace.querySelector('[data-music-score]')
-  if (typeof EXPECT_RICH !== 'undefined' && EXPECT_RICH && scoreHost === null) {
-    failures.push('no score panel rendered for an entry that has scoreAbc')
-  } else if (scoreHost !== null) {
-    const notes = scoreHost.querySelectorAll('svg [class*="abcjs-note"], svg [class*="note"]').length
-    if (scoreHost.querySelector('svg') === null) failures.push('score panel has no engraved SVG')
-    else if (notes === 0) failures.push('engraved score has no note elements')
+  // The stage uses real tabs: a tablist with tabs controlling panels.
+  if (typeof EXPECT_RICH !== 'undefined' && EXPECT_RICH) {
+    const tablist = workspace.querySelector('[role="tablist"]')
+    if (tablist === null) {
+      failures.push('no tablist rendered for a rich entry')
+    } else {
+      const tabs = tablist.querySelectorAll('[role="tab"]')
+      if (tabs.length < 3) failures.push('expected at least 3 tabs (lyrics/score/details), got ' + tabs.length)
+      const selected = tablist.querySelector('[role="tab"][aria-selected="true"]')
+      if (selected === null) failures.push('no tab is selected')
+    }
+    if (workspace.querySelector('[data-music-tabpanel]') === null) failures.push('no tabpanel rendered')
   }
 
   // The lyrics panel scrolls inside its own container.
@@ -243,7 +247,7 @@ const MEASURE = `(() => {
   // one of them overflows visibly (the narrow single-column layout, where the
   // workspace itself is the scroller) a compressed region spills its content
   // over whatever follows — the overlap this harness exists to catch.
-  for (const fragment of ['nowPlaying', 'composerScroll', 'historyList']) {
+  for (const fragment of ['stageColumn', 'composerScroll', 'historyList']) {
     const region = byClass(fragment)
     if (region === null) continue
     if (getComputedStyle(region).overflowY === 'visible' && region.scrollHeight > region.clientHeight + 1) {
@@ -252,15 +256,15 @@ const MEASURE = `(() => {
     }
   }
 
-  // Nothing in the now-playing column may be shrunk below its content;
+  // Nothing in the stage column may be shrunk below its content;
   // the column itself is what scrolls.
-  const nowPlaying = byClass('nowPlaying')
-  if (nowPlaying !== null) {
-    for (const child of nowPlaying.children) {
+  const stageColumn = byClass('stageColumn')
+  if (stageColumn !== null) {
+    for (const child of stageColumn.children) {
       const style = getComputedStyle(child)
       if (style.position === 'absolute' || style.position === 'fixed') continue
       if (child.scrollHeight > child.clientHeight + 1 && style.overflowY === 'visible') {
-        failures.push('now-playing child is ' + (child.scrollHeight - child.clientHeight)
+        failures.push('stage child is ' + (child.scrollHeight - child.clientHeight)
           + 'px shorter than its content: ' + describe(child))
       }
     }
@@ -283,6 +287,7 @@ const CASES = [
 ]
 const VIEWPORTS = [
   { name: '860x450', width: 860, height: 450 },
+  { name: '1024x640', width: 1024, height: 640 },
   { name: '1280x800', width: 1280, height: 800 },
   { name: '420x800', width: 420, height: 800 },
 ]
@@ -337,73 +342,164 @@ try {
         }
         report.push(`  shot: ${file}`)
 
-        // The playback interaction case, once, at the user's own viewport:
-        // play advances the clock, the karaoke highlight follows, the lyrics
-        // panel scrolls inside itself while the page never moves, the bar
-        // seeks, and the score marks the sounding notes.
+        // The interaction battery, once, at the user's own viewport: drawer,
+        // menu, tabs, song/score mutual exclusion, and the negative control
+        // that proves the removed karaoke sync is really gone.
         if (fixture.name === 'selected' && viewport.name === '860x450') {
           const interaction = { failures: [] }
           const snap = async expression => page.evaluate(expression)
           try {
-            // Seeking the bar first is the honest ordering: it needs no
-            // playback state, and the jump it makes is what later assertions
-            // compare against.
+            // --- negative control: lyrics are static text, never karaoke.
+            const karaokeLeftovers = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"], [class*="lyricLineActive"]').length`)
+            if (karaokeLeftovers !== 0) {
+              interaction.failures.push('NEGATIVE CONTROL: ' + karaokeLeftovers + ' karaoke elements (seek buttons/active highlight) still render — the removed sync survived')
+            }
+
+            // --- seek bar click still seeks the song.
             await snap(`(() => {
               const slider = document.querySelector('[data-music-player] [role="slider"]')
               const box = slider.getBoundingClientRect()
-              const x = box.left + box.width * 0.6
-              const y = box.top + box.height / 2
-              for (const type of ['pointerdown']) {
-                slider.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true, button: 0, buttons: 1, pointerId: 7 }))
-              }
+              slider.dispatchEvent(new PointerEvent('pointerdown', { clientX: box.left + box.width * 0.6, clientY: box.top + box.height / 2, bubbles: true, button: 0, buttons: 1, pointerId: 7 }))
               return true
             })()`)
             await new Promise(resolve => setTimeout(resolve, 300))
             const jumped = await snap(`(document.querySelector('[data-music-workspace] audio') ?? { currentTime: -1 }).currentTime`)
             if (jumped < 4) interaction.failures.push('clicking the progress bar at 60% did not seek (currentTime ' + jumped + ')')
 
+            // --- song playback advances the clock.
             await snap(`document.querySelector('[data-music-player] button').click()`)
-            // Headless audio starts late (fake output device warmup), so the
-            // advance is measured over a window AFTER playback is underway.
             await new Promise(resolve => setTimeout(resolve, 1500))
             const t0 = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
-            await new Promise(resolve => setTimeout(resolve, 1500))
+            await new Promise(resolve => setTimeout(resolve, 1200))
             const t1 = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
-            if (t1 - t0 < 0.8) interaction.failures.push('play clicked but the clock barely moved: ' + t0 + ' -> ' + t1)
+            if (t1 - t0 < 0.6) interaction.failures.push('play clicked but the clock barely moved: ' + t0 + ' -> ' + t1)
 
-            // The karaoke line lights up, the panel scrolls inside itself,
-            // and the page does not move.
-            await new Promise(resolve => setTimeout(resolve, 1500))
-            const lit = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] [class*="lyricLineActive"]').length`)
-            if (lit === 0) interaction.failures.push('no lyric line is highlighted during playback')
-            const scrolled = await snap(`document.querySelector('[data-music-lyrics-scroll]').scrollTop`)
-            const pageY = await snap('window.scrollY')
-            if (scrolled <= 0) interaction.failures.push('the lyrics panel never scrolled inside itself (scrollTop ' + scrolled + ')')
-            if (pageY !== 0) interaction.failures.push('the PAGE scrolled while the lyrics chased the song (scrollY ' + pageY + ')')
-            const columnY = await snap(`document.querySelector('[class*="_nowPlaying"]')?.scrollTop ?? 0`)
-            if (columnY > 1) interaction.failures.push('the now-playing column scrolled while chasing the song (scrollTop ' + columnY + ')')
-
-            const sounding = await snap(`document.querySelectorAll('[data-music-score] .score-sounding').length`)
-            if (sounding === 0) interaction.failures.push('the score marks no sounding notes during playback')
-
-            // Clicking a lyric line seeks the audio to it. The first line is
-            // the robust choice: playback is well past it by now, so the seek
-            // is a long rewind no rounding can hide.
-            const beforeClick = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
-            await snap(`(() => {
-              const lines = document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"]')
-              lines[0].click()
-              return true
-            })()`)
+            // --- drawer: opens from the header button, closes on item select.
+            await snap(`document.querySelector('[data-history-open]').click()`)
             await new Promise(resolve => setTimeout(resolve, 300))
-            const afterClick = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
-            if (beforeClick - afterClick < 1) {
-              interaction.failures.push('clicking the first lyric line did not rewind the playhead (' + beforeClick + ' -> ' + afterClick + ')')
+            if ((await snap(`document.querySelector('[data-history-drawer]') !== null`)) !== true) {
+              interaction.failures.push('the history drawer did not open from the header button')
             }
+            const drawerFocused = await snap(`document.activeElement !== null && document.querySelector('[data-history-drawer]').contains(document.activeElement)`)
+            if (!drawerFocused) interaction.failures.push('focus did not move into the drawer when it opened')
+            // select the second entry: the stage title switches and the drawer closes
+            await snap(`document.querySelectorAll('[data-history-item]')[1].click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            if ((await snap(`document.querySelector('[data-history-drawer]')`)) !== null) {
+              interaction.failures.push('the drawer stayed open after selecting an entry')
+            }
+            const heading = await snap(`document.querySelector('[class*="_stageTitle"]')?.textContent ?? ''`)
+            if (!heading.includes('半夜便利店')) interaction.failures.push('selecting the second history entry did not switch the stage title (got "' + heading + '")')
+            const focusBack = await snap(`document.activeElement === document.querySelector('[data-history-open]')`)
+            if (!focusBack) interaction.failures.push('focus did not return to the history button after the drawer closed')
+            // switch back to the rich entry via the drawer, then test Esc close
+            await snap(`document.querySelector('[data-history-open]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            await snap(`document.querySelectorAll('[data-history-item]')[0].click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            await snap(`document.querySelector('[data-history-open]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+            await new Promise(resolve => setTimeout(resolve, 300))
+            if ((await snap(`document.querySelector('[data-history-drawer]')`)) !== null) {
+              interaction.failures.push('Escape did not close the drawer')
+            }
+            // scrim click closes
+            await snap(`document.querySelector('[data-history-open]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            await snap(`document.querySelector('[data-drawer-scrim]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            if ((await snap(`document.querySelector('[data-history-drawer]')`)) !== null) {
+              interaction.failures.push('clicking the scrim did not close the drawer')
+            }
+
+            // --- the 「…」 menu opens and its items are reachable.
+            await snap(`document.querySelector('[data-music-more]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 200))
+            const menuItems = await snap(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent)`)
+            for (const expected of ['改编它', '改谱', '下载乐谱', '删除']) {
+              if (!menuItems.some(text => text.includes(expected.replace('乐谱', '')) || text.includes(expected))) {
+                interaction.failures.push('menu item not reachable: ' + expected + ' (menu has: ' + menuItems.join('/') + ')')
+              }
+            }
+            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+            await new Promise(resolve => setTimeout(resolve, 200))
+            if ((await snap(`document.querySelector('[role="menu"]')`)) !== null) {
+              interaction.failures.push('Escape did not close the more-menu')
+            }
+
+            // --- tabs: the score tab engraves and its panel fills + scrolls inside itself.
+            await snap(`document.querySelector('[data-music-tab="score"]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 600))
+            const scoreSvg = await snap(`document.querySelectorAll('[data-music-score] svg [class*="abcjs-note"], [data-music-score] svg [class*="note"]').length`)
+            if (scoreSvg === 0) interaction.failures.push('switching to the score tab engraved no notes')
+            const panelGeom = await snap(`(() => {
+              const panel = document.querySelector('[data-music-tabpanel]')
+              const scroll = document.querySelector('[data-music-score]')
+              const column = document.querySelector('[class*="_stageColumn"]')
+              if (panel === null || scroll === null || column === null) return { error: 'missing panel, score scroll or stage column' }
+              return {
+                panelHeight: panel.getBoundingClientRect().height,
+                scrollOverflow: getComputedStyle(scroll).overflowY,
+                panelBottom: panel.getBoundingClientRect().bottom,
+                columnBottom: column.getBoundingClientRect().bottom,
+                viewportH: window.innerHeight,
+              }
+            })()`)
+            if (panelGeom.error !== undefined) interaction.failures.push(panelGeom.error)
+            else {
+              // Fill is measured against the column, not an absolute height: the
+              // panel must reach the column's bottom padding whatever space is left.
+              const slack = panelGeom.columnBottom - panelGeom.panelBottom
+              if (slack > 32) interaction.failures.push('the active tabpanel leaves ' + Math.round(slack) + 'px of the stage unfilled below it')
+              if (!/auto|scroll/.test(panelGeom.scrollOverflow)) interaction.failures.push('the score panel is not its own scroll container')
+              if (panelGeom.panelBottom > panelGeom.viewportH + 1) interaction.failures.push('the tabpanel escapes the viewport bottom')
+            }
+
+            // --- score playback: the synth clock drives the cursor, and the song pauses.
+            await snap(`document.querySelector('[data-music-player] button').click()`)  // ensure the song is playing
+            await new Promise(resolve => setTimeout(resolve, 400))
+            const songPlayingBefore = await snap(`!document.querySelector('[data-music-workspace] audio').paused`)
+            if (!songPlayingBefore) interaction.failures.push('setup: the song was not playing before score playback')
+            await snap(`document.querySelector('[data-score-play]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 1200))
+            const songPausedByScore = await snap(`document.querySelector('[data-music-workspace] audio').paused`)
+            if (!songPausedByScore) interaction.failures.push('the song kept playing while the score played (mutual exclusion broken)')
+            const sounding1 = await snap(`document.querySelectorAll('[data-music-score] .score-sounding').length`)
+            const cursorVisible1 = await snap(`(document.querySelector('[data-music-score] .score-cursor') ?? { getAttribute: () => 'hidden' }).getAttribute('visibility')`)
+            if (sounding1 === 0) interaction.failures.push('score playback marks no sounding notes on the synth clock')
+            if (cursorVisible1 !== 'visible') interaction.failures.push('the score cursor is not visible during score playback')
+            const cursorX1 = await snap(`Number((document.querySelector('[data-music-score] .score-cursor') ?? { getAttribute: () => '0' }).getAttribute('x1'))`)
+            await new Promise(resolve => setTimeout(resolve, 1500))
+            const cursorX2 = await snap(`Number((document.querySelector('[data-music-score] .score-cursor') ?? { getAttribute: () => '0' }).getAttribute('x1'))`)
+            if (!(cursorX2 > cursorX1)) interaction.failures.push('the score cursor did not advance on the synth clock (' + cursorX1 + ' -> ' + cursorX2 + ')')
 
             const midShot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
             if (typeof midShot.result?.data === 'string') {
-              writeFileSync(join(OUT_DIR, 'selected-860x450-playing.png'), Buffer.from(midShot.result.data, 'base64'))
+              writeFileSync(join(OUT_DIR, 'selected-860x450-score-playing.png'), Buffer.from(midShot.result.data, 'base64'))
+            }
+
+            // --- starting the song stops the score.
+            await snap(`document.querySelector('[data-music-player] button').click()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const soundingAfter = await snap(`document.querySelectorAll('[data-music-score] .score-sounding').length`)
+            if (soundingAfter !== 0) interaction.failures.push('starting the song did not stop the score playback (still ' + soundingAfter + ' sounding notes)')
+
+            // --- lyrics/details tabs switch.
+            await snap(`document.querySelector('[data-music-tab="lyrics"]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const lyricsVisible = await snap(`document.querySelector('[data-music-lyrics-scroll]') !== null`)
+            if (!lyricsVisible) interaction.failures.push('switching back to the lyrics tab rendered no lyrics')
+            await snap(`document.querySelector('[data-music-tab="details"]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const detailsVisible = await snap(`(() => { const pre = document.querySelector('[data-music-tabpanel] pre'); return pre !== null && pre.textContent.includes('upstreamTaskId') })()`)
+            if (!detailsVisible) interaction.failures.push('the details tab does not show the params JSON')
+
+            const finalShot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+            if (typeof finalShot.result?.data === 'string') {
+              writeFileSync(join(OUT_DIR, 'selected-860x450-playing.png'), Buffer.from(finalShot.result.data, 'base64'))
             }
           } catch (cause) {
             interaction.failures.push('interaction case threw: ' + String(cause?.message ?? cause))

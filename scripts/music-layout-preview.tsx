@@ -132,7 +132,14 @@ const variant = new URLSearchParams(window.location.search).get('case') ?? 'sele
 // A driver may inject real library entries before the bundle runs (used for
 // manual screenshots against actual generated music; never committed data).
 const overrideEntries = (window as unknown as { __MUSIC_PREVIEW_ENTRIES__?: MusicHistoryEntry[] }).__MUSIC_PREVIEW_ENTRIES__
-const musicHistory: MusicHistoryEntry[] = overrideEntries ?? (variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry])
+const secondEntry: MusicHistoryEntry = {
+  ...songEntry,
+  id: 'preview-music-entry-2',
+  title: '半夜便利店的灯',
+  createdAt: Date.now() - 1000 * 60 * 95,
+  scoreAbc: undefined,
+}
+const musicHistory: MusicHistoryEntry[] = overrideEntries ?? (variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry, secondEntry])
 const musicTasks: MusicTask[] = variant === 'bgm' ? [runningTask] : []
 
 const api = {
