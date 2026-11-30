@@ -13,9 +13,9 @@ import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSumma
 import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 import { useAudioPlayer, PlayerBar, InlinePlayer } from './music-player.tsx'
+import { Download, ImagePlus, MoreHorizontal } from 'lucide-react'
 import { LyricsPanel } from './music-lyrics-panel.tsx'
-import { MusicScoreView } from './music-score.tsx'
-import { lyricTimeline, scoreDurationSeconds } from '../music-lyrics-timing.ts'
+import { MusicScoreView, type ScoreHandle } from './music-score.tsx'
 
 const POLL_INTERVAL_MS = 5_000
 const LYRIC_SEGMENTS = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'] as const
@@ -291,17 +291,59 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       setAutoplayId(null)
     }
   }, [autoplayId, selected, player])
-  const audioSeconds = player.duration ?? selected?.durationSeconds
-  const scoreSeconds = useMemo(() => scoreDurationSeconds(selected?.scoreAbc), [selected?.scoreAbc])
-  const scoreScale = audioSeconds !== undefined && audioSeconds > 0 && scoreSeconds !== null && scoreSeconds > 0
-    ? audioSeconds / scoreSeconds
-    : 1
-  const lyricsTiming = useMemo(
-    () => lyricTimeline(selected?.lyrics ?? '', selected?.scoreAbc, audioSeconds),
-    [selected?.lyrics, selected?.scoreAbc, audioSeconds],
-  )
+  // Score playback is the synth's own world: starting it pauses the song,
+  // and starting the song stops the score — they never sound together.
+  const scoreHandleRef = useRef<ScoreHandle | null>(null)
+  const onScorePlaybackChange = useCallback((playing: boolean) => {
+    if (playing) player.pause()
+  }, [player])
+  useEffect(() => {
+    if (player.playing) scoreHandleRef.current?.stop()
+  }, [player.playing])
   const [showAbcText, setShowAbcText] = useState(false)
-  useEffect(() => { setShowAbcText(false) }, [selected?.id])
+  const [activeTab, setActiveTab] = useState<'lyrics' | 'score' | 'details'>('lyrics')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const historyButtonRef = useRef<HTMLButtonElement | null>(null)
+  const drawerRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    setShowAbcText(false)
+    setMenuOpen(false)
+    setActiveTab('lyrics')
+  }, [selected?.id])
+
+  // The drawer takes focus while it is open and gives it back to its button.
+  useEffect(() => {
+    if (!drawerOpen) return
+    const drawer = drawerRef.current
+    const focusTarget = drawer?.querySelector<HTMLElement>('[data-history-item]') ?? drawer
+    focusTarget?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      historyButtonRef.current?.focus()
+    }
+  }, [drawerOpen])
+
+  // The 「…」 menu closes on Escape and on any click outside it.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    const onPointer = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || event.target.closest('[data-music-menu]') === null) setMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onPointer)
+    }
+  }, [menuOpen])
   /** Version facts for the selected entry: its number, its series, its parent. */
   const selectedVersion = useMemo(() => {
     if (selected === undefined) return undefined
@@ -766,16 +808,39 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       </section>
 
       <section className={css.stage} aria-label={tt('music.results')}>
-        <div className={css.nowPlaying}>
+        <div className={css.stageColumn}>
+          <div className={css.stageHeader}>
+            <div className={css.stageHeading}>
+              {selected !== undefined ? (
+                <>
+                  <h2 className={css.stageTitle}>{selected.title}</h2>
+                  <div className={css.stageMeta}>
+                    <span>{formatTime(selected.createdAt)}</span>
+                    {selected.tier !== undefined ? <span>{selected.tier === 'master' ? tt('music.tier.master') : tt('music.tier.standard')}</span> : null}
+                    {selected.scoreAbc !== undefined ? <span>{tt('music.hasScore')}</span> : null}
+                  </div>
+                </>
+              ) : (
+                <h2 className={css.stageTitle}>{tt('music.results')}</h2>
+              )}
+            </div>
+            <button
+              type="button"
+              ref={historyButtonRef}
+              className={css.smallButton}
+              data-history-open=""
+              onClick={() => { setDrawerOpen(true) }}
+            >
+              {tt('music.history.open', { count: history.length })}
+            </button>
+          </div>
+
           {liveTask !== undefined && (liveTask.status === 'queued' || liveTask.status === 'running' || liveTask.status === 'failed') ? (
-            <div className={css.taskCard}>
+            <div className={css.taskBanner} data-task-banner="">
               <div className={css.taskTop}>
                 <span className={css.taskTitle}>{tt('music.task.title')}</span>
                 <span className={css.taskStatus}>{statusLabel(liveTask.status)}</span>
-              </div>
-              <div className={css.taskMeta}>
-                <span>{liveTask.status === 'queued' ? tt('music.stage.queued') : liveTask.status === 'running' ? tt('music.stage.polling') : tt('music.stage.finished')}</span>
-                <span>{tt('music.elapsed', { seconds: elapsedSeconds(liveTask, now) })}</span>
+                <span className={css.taskMetaInline}>{liveTask.status === 'queued' ? tt('music.stage.queued') : liveTask.status === 'running' ? tt('music.stage.polling') : tt('music.stage.finished')}{' · '}{tt('music.elapsed', { seconds: elapsedSeconds(liveTask, now) })}</span>
               </div>
               {liveTask.status === 'failed' ? <div className={`${css.error} ${css.spacedTop}`}>{liveTask.error ?? tt('music.status.failed')}</div> : <div className={css.progressTrack}><div className={css.progressBar} /></div>}
               <div className={css.taskActions}>
@@ -794,7 +859,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
           ) : null}
 
           {unsavedCompletedTask !== undefined ? (
-            <div className={css.taskCard} data-unsaved="true">
+            <div className={css.taskBanner} data-unsaved="true">
               <div className={css.taskTop}>
                 <span className={css.taskTitle}>{tt('music.task.unsavedTitle')}</span>
                 <span className={css.taskStatus}>{statusLabel(unsavedCompletedTask.status)}</span>
@@ -810,22 +875,66 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
           {selected !== undefined ? (
             <>
               <div className={css.hero}>
-                <div>
-                  <div className={css.heroKicker}>{tt('music.nowPlaying')}</div>
-                  <h2 className={css.heroTitle}>{selected.title}</h2>
-                  <div className={css.heroMeta}>{formatTime(selected.createdAt)}</div>
-                </div>
                 {selected.audios[0] !== undefined ? (
                   <>
                     <audio ref={player.audioRef} preload="metadata" src={selected.audios[0].url} style={{ display: 'none' }} />
-                    <PlayerBar player={player} />
+                    <div className={css.heroPlayer}><PlayerBar player={player} /></div>
                   </>
                 ) : null}
                 <div className={css.heroActions}>
-                  {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(selected.audios[0]?.url, selected.title) }}>{tt('music.download')}</button> : null}
-                  {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(selected) }}>{tt('music.cover.useEntry')}</button> : null}
-                  {selected.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button> : null}
-                  {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(selected.id) }}>{tt('music.canvas.add')}</button> : null}
+                  {selected.audios[0] !== undefined ? (
+                    <button
+                      type="button"
+                      className={css.iconButton}
+                      aria-label={tt('music.download')}
+                      title={tt('music.download')}
+                      onClick={() => { void downloadAudio(selected.audios[0]?.url, selected.title) }}
+                    ><Download size={16} /></button>
+                  ) : null}
+                  {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? (
+                    <button
+                      type="button"
+                      className={css.iconButton}
+                      aria-label={tt('music.canvas.add')}
+                      title={tt('music.canvas.add')}
+                      onClick={() => { onAddToCanvas(selected.id) }}
+                    ><ImagePlus size={16} /></button>
+                  ) : null}
+                  <div className={css.menuWrap} data-music-menu="">
+                    <button
+                      type="button"
+                      className={css.iconButton}
+                      aria-label={tt('music.menu.more')}
+                      title={tt('music.menu.more')}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      data-music-more=""
+                      onClick={() => { setMenuOpen(current => !current) }}
+                    ><MoreHorizontal size={16} /></button>
+                    {menuOpen ? (
+                      <div className={css.menuList} role="menu">
+                        {selected.audios[0] !== undefined ? (
+                          <button type="button" role="menuitem" className={css.menuItem} onClick={() => { setMenuOpen(false); void useEntryAsReference(selected) }}>{tt('music.cover.useEntry')}</button>
+                        ) : null}
+                        {selected.scoreAbc !== undefined ? (
+                          <button type="button" role="menuitem" className={css.menuItem} onClick={() => { setMenuOpen(false); loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button>
+                        ) : null}
+                        {selected.scoreAbc !== undefined ? (
+                          <a
+                            role="menuitem"
+                            className={css.menuItem}
+                            href={`data:text/plain;charset=utf-8,${encodeURIComponent(selected.scoreAbc)}`}
+                            download={`${selected.title || 'music-score'}.abc`}
+                            onClick={() => { setMenuOpen(false) }}
+                          >{tt('music.scoreDownload')}</a>
+                        ) : null}
+                        <button type="button" role="menuitem" className={css.menuItemDanger} onClick={() => {
+                          setMenuOpen(false)
+                          if (window.confirm(tt('music.confirm.deleteEntry'))) void removeEntry(selected.id)
+                        }}>{tt('music.delete')}</button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </div>
               {selectedVersion === undefined ? null : (
@@ -876,92 +985,134 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   )}
                 </div>
               )}
-              {selected.lyrics === undefined ? null : (
-                <LyricsPanel timeline={lyricsTiming} currentTime={player.currentTime} duration={audioSeconds} onSeek={player.seek} />
-              )}
-              <details className={css.detailCard}>
-                <summary>{tt('music.details')}</summary>
-                <pre>{JSON.stringify({
-                  play: selected.play,
-                  prompt: selected.prompt,
-                  lyrics: selected.lyrics,
-                  instrumental: selected.instrumental,
-                  durationSeconds: selected.durationSeconds,
-                  bpm: selected.bpm,
-                  keyScale: selected.keyScale,
-                  vocalLanguage: selected.vocalLanguage,
-                  seed: selected.seed,
-                  referenceAudioName: selected.referenceAudioName,
-                  coverMode: selected.coverMode,
-                  coverStrength: selected.coverStrength,
-                  tier: selected.tier,
-                  route: selected.model,
-                  upstreamTaskId: selected.upstreamTaskId,
-                }, null, 2)}</pre>
-              </details>
-              {selected.scoreAbc !== undefined ? (
-                <div className={css.detailCard} data-music-score-panel="">
-                  <div className={css.scoreHeader}>
-                    <span className={css.lyricsTitle}>{tt('music.score.notation')}</span>
-                    <div className={css.detailActions}>
-                      <button type="button" className={css.smallButton} onClick={() => { setShowAbcText(current => !current) }}>
-                        {showAbcText ? tt('music.score.notationView') : tt('music.score.abcText')}
-                      </button>
-                      <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button>
-                      <a className={css.smallButton} href={`data:text/plain;charset=utf-8,${encodeURIComponent(selected.scoreAbc)}`} download={`${selected.title || 'music-score'}.abc`}>{tt('music.scoreDownload')}</a>
+              {(() => {
+                const tabs: Array<{ id: 'lyrics' | 'score' | 'details'; label: string }> = []
+                if (selected.lyrics !== undefined) tabs.push({ id: 'lyrics', label: tt('music.lyrics.detail') })
+                if (selected.scoreAbc !== undefined) tabs.push({ id: 'score', label: tt('music.tab.score') })
+                tabs.push({ id: 'details', label: tt('music.details') })
+                const shown = tabs.some(tab => tab.id === activeTab) ? activeTab : tabs[0]?.id ?? 'details'
+                const pick = (id: 'lyrics' | 'score' | 'details') => { setActiveTab(id) }
+                const onTabKey = (event: React.KeyboardEvent) => {
+                  const index = tabs.findIndex(tab => tab.id === shown)
+                  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+                    const step = event.key === 'ArrowRight' ? 1 : -1
+                    const next = tabs[(index + step + tabs.length) % tabs.length]
+                    if (next !== undefined) {
+                      pick(next.id)
+                      window.requestAnimationFrame(() => {
+                        document.querySelector<HTMLElement>(`[data-music-tab="${next.id}"]`)?.focus()
+                      })
+                    }
+                    event.preventDefault()
+                  }
+                }
+                return (
+                  <div className={css.tabArea}>
+                    <div className={css.tabList} role="tablist" aria-label={tt('music.results')} onKeyDown={onTabKey}>
+                      {tabs.map(tab => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          id={`music-tab-${tab.id}`}
+                          data-music-tab={tab.id}
+                          aria-selected={shown === tab.id}
+                          aria-controls={`music-tabpanel-${tab.id}`}
+                          tabIndex={shown === tab.id ? 0 : -1}
+                          className={shown === tab.id ? `${css.tab} ${css.tabActive}` : css.tab}
+                          onClick={() => { pick(tab.id) }}
+                        >{tab.label}</button>
+                      ))}
                     </div>
+                    {shown === 'lyrics' && selected.lyrics !== undefined ? (
+                      <div role="tabpanel" id="music-tabpanel-lyrics" aria-labelledby="music-tab-lyrics" className={css.tabPanel} data-music-tabpanel="">
+                        <LyricsPanel lyrics={selected.lyrics} />
+                      </div>
+                    ) : null}
+                    {shown === 'score' && selected.scoreAbc !== undefined ? (
+                      <div role="tabpanel" id="music-tabpanel-score" aria-labelledby="music-tab-score" className={css.tabPanel} data-music-tabpanel="">
+                        <MusicScoreView
+                          abc={selected.scoreAbc}
+                          showAbcText={showAbcText}
+                          onToggleAbcText={() => { setShowAbcText(current => !current) }}
+                          onEditScore={() => { loadScoreForEditing(selected) }}
+                          downloadHref={`data:text/plain;charset=utf-8,${encodeURIComponent(selected.scoreAbc)}`}
+                          downloadName={`${selected.title || 'music-score'}.abc`}
+                          scoreRef={scoreHandleRef}
+                          onPlaybackChange={onScorePlaybackChange}
+                        />
+                      </div>
+                    ) : null}
+                    {shown === 'details' ? (
+                      <div role="tabpanel" id="music-tabpanel-details" aria-labelledby="music-tab-details" className={css.tabPanel} data-music-tabpanel="">
+                        <pre className={css.detailsPre}>{JSON.stringify({
+                          play: selected.play,
+                          prompt: selected.prompt,
+                          lyrics: selected.lyrics,
+                          instrumental: selected.instrumental,
+                          durationSeconds: selected.durationSeconds,
+                          bpm: selected.bpm,
+                          keyScale: selected.keyScale,
+                          vocalLanguage: selected.vocalLanguage,
+                          seed: selected.seed,
+                          referenceAudioName: selected.referenceAudioName,
+                          coverMode: selected.coverMode,
+                          coverStrength: selected.coverStrength,
+                          tier: selected.tier,
+                          route: selected.model,
+                          upstreamTaskId: selected.upstreamTaskId,
+                        }, null, 2)}</pre>
+                      </div>
+                    ) : null}
                   </div>
-                  {showAbcText ? (
-                    <pre>{selected.scoreAbc}</pre>
-                  ) : (
-                    <MusicScoreView
-                      abc={selected.scoreAbc}
-                      currentTime={player.currentTime}
-                      playing={player.playing}
-                      scale={scoreScale}
-                      onSeek={player.seek}
-                    />
-                  )}
-                </div>
-              ) : null}
+                )
+              })()}
             </>
           ) : (
-            <>
-              <div className={`${css.hero} ${css.emptyHero}`}>
-                <div className={css.emptyIcon}>♪</div>
-                <h2 className={css.heroTitle}>{tt('music.empty.title')}</h2>
-                <div className={css.emptyText}>{tt('music.empty.hint')}</div>
-              </div>
-            </>
+            <div className={`${css.hero} ${css.emptyHero}`}>
+              <div className={css.emptyIcon}>♪</div>
+              <h2 className={css.heroTitle}>{tt('music.empty.title')}</h2>
+              <div className={css.emptyText}>{tt('music.empty.hint')}</div>
+            </div>
           )}
         </div>
 
-        <aside className={css.historyPane} aria-label={tt('music.history')}>
-          <div className={css.historyHeader}>
-            <div><h3 className={css.historyTitle}>{tt('music.history')}</h3><span className={css.historyCount}>{tt('music.historyCount', { count: history.length })}</span></div>
-            {history.length > 0 ? <button type="button" className={css.smallButton} onClick={() => { void clearHistory() }}>{tt('music.clear')}</button> : null}
-          </div>
-          <div className={css.historyList}>
-            {history.length === 0 ? <div className={css.historyEmpty}>{tt('music.historyEmpty')}</div> : history.map(entry => (
-              <article key={entry.id} className={css.historyCard} data-selected={selected?.id === entry.id ? 'true' : undefined}>
-                <button type="button" className={css.historyName} onClick={() => { setSelectedId(entry.id) }}>{entry.title}</button>
-                <div className={css.historyMeta}>
-                  <span>{formatTime(entry.createdAt)}</span>
-                  {entry.scoreAbc === undefined ? null : <span>{tt('music.hasScore')}</span>}
-                  {(entry.generation ?? 1) > 1 ? <span>v{entry.generation}</span> : null}
+        {drawerOpen ? (
+          <>
+            <div className={css.drawerScrim} data-drawer-scrim="" onClick={() => { setDrawerOpen(false) }} />
+            <div className={css.drawer} data-history-drawer="" ref={drawerRef} role="dialog" aria-modal="true" aria-label={tt('music.history')} tabIndex={-1}>
+              <div className={css.historyHeader}>
+                <div><h3 className={css.historyTitle}>{tt('music.history')}</h3><span className={css.historyCount}>{tt('music.historyCount', { count: history.length })}</span></div>
+                <button type="button" className={css.smallButton} data-drawer-close="" onClick={() => { setDrawerOpen(false) }}>{tt('music.drawer.close')}</button>
+              </div>
+              <div className={css.historyList}>
+                {history.length === 0 ? <div className={css.historyEmpty}>{tt('music.historyEmpty')}</div> : history.map(entry => (
+                  <article key={entry.id} className={css.historyCard} data-selected={selected?.id === entry.id ? 'true' : undefined}>
+                    <button
+                      type="button"
+                      className={css.historyName}
+                      data-history-item=""
+                      onClick={() => { setSelectedId(entry.id); setDrawerOpen(false) }}
+                    >{entry.title}</button>
+                    <div className={css.historyMeta}>
+                      <span>{formatTime(entry.createdAt)}</span>
+                      {entry.scoreAbc === undefined ? null : <span>{tt('music.hasScore')}</span>}
+                      {(entry.generation ?? 1) > 1 ? <span>v{entry.generation}</span> : null}
+                    </div>
+                    <div className={css.historyActions}>
+                      {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} data-history-play="" onClick={() => { setSelectedId(entry.id); setAutoplayId(entry.id); setDrawerOpen(false) }}>{tt('music.player.play')}</button> : null}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {history.length > 0 ? (
+                <div className={css.drawerFooter}>
+                  <button type="button" className={css.smallButton} onClick={() => { void clearHistory() }}>{tt('music.clear')}</button>
                 </div>
-                <div className={css.historyActions}>
-                  {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { setSelectedId(entry.id); setAutoplayId(entry.id) }}>{tt('music.player.play')}</button> : null}
-                  {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(entry.audios[0]?.url, entry.title) }}>{tt('music.download')}</button> : null}
-                  {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(entry) }}>{tt('music.cover.useEntry')}</button> : null}
-                  {onAddToCanvas !== undefined && entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(entry.id) }}>{tt('music.canvas.add')}</button> : null}
-                  {entry.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(entry) }}>{tt('music.scoreEdit')}</button> : null}
-                  <button type="button" className={css.smallButton} onClick={() => { void removeEntry(entry.id) }}>{tt('music.delete')}</button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </aside>
+              ) : null}
+            </div>
+          </>
+        ) : null}
       </section>
     </div>
   )

@@ -1997,7 +1997,6 @@ export const zh = {
   'music.player.play': '播放',
   'music.player.pause': '暂停',
   'music.player.seek': '播放进度',
-  'music.score.notation': '谱面',
   'music.score.abcText': '查看 ABC 文本',
   'music.score.notationView': '查看谱面',
   'music.score.unavailable': '这份乐谱暂时无法绘制，仍可查看 ABC 文本。',
@@ -2036,7 +2035,6 @@ export const zh = {
   'music.editParams': '改参数',
   'music.retryAlternate': '备用方案',
   'music.confirm.alternate': '改用备用创作方案重试。如果原请求包含精确时长 / BPM 等控制，备用方案可能无法保留这些能力；确认后才会提交。',
-  'music.nowPlaying': '当前作品',
   'music.details': '参数详情',
   'music.score': '可编辑乐谱（ABC）',
   'music.hasScore': '附谱',
@@ -2060,6 +2058,13 @@ export const zh = {
   'music.error.needPrompt': '请先描述想要什么样的歌',
   'music.error.masterNeedsLyrics': '成曲档必须有歌词：请先填写歌词，或使用“帮我写词”',
   'music.confirm.clear': '确定清空全部音乐历史吗？音频文件也会删除。',
+  'music.history.open': '历史 · {count}',
+  'music.drawer.close': '关闭',
+  'music.menu.more': '更多操作',
+  'music.tab.score': '乐谱',
+  'music.score.play': '播放乐谱',
+  'music.score.stop': '停止',
+  'music.confirm.deleteEntry': '确定删除这首作品吗？音频文件也会删除。',
 
 } as const
 
@@ -4037,7 +4042,6 @@ export const en: Record<keyof typeof zh, string> = {
   'music.player.play': 'Play',
   'music.player.pause': 'Pause',
   'music.player.seek': 'Playback position',
-  'music.score.notation': 'Score',
   'music.score.abcText': 'View ABC text',
   'music.score.notationView': 'View notation',
   'music.score.unavailable': 'This score cannot be engraved yet; the ABC text is still available.',
@@ -4076,7 +4080,6 @@ export const en: Record<keyof typeof zh, string> = {
   'music.editParams': 'Edit parameters',
   'music.retryAlternate': 'Backup plan',
   'music.confirm.alternate': 'Retry with the backup creation route. If the original request used exact duration / BPM controls, the backup may not preserve them. It is submitted only after confirmation.',
-  'music.nowPlaying': 'Current piece',
   'music.details': 'Parameter details',
   'music.score': 'Editable score (ABC)',
   'music.hasScore': 'Score',
@@ -4100,6 +4103,13 @@ export const en: Record<keyof typeof zh, string> = {
   'music.error.needPrompt': 'Describe the song first',
   'music.error.masterNeedsLyrics': 'The Master tier requires lyrics: write them first or use “Write lyrics for me”',
   'music.confirm.clear': 'Clear all music history? Audio files will be deleted too.',
+  'music.history.open': 'History · {count}',
+  'music.drawer.close': 'Close',
+  'music.menu.more': 'More actions',
+  'music.tab.score': 'Score',
+  'music.score.play': 'Play score',
+  'music.score.stop': 'Stop',
+  'music.confirm.deleteEntry': 'Delete this piece? The audio file is deleted too.',
 
 }
 
@@ -6079,7 +6089,6 @@ export const ru: Record<keyof typeof zh, string> = {
   'music.player.play': 'Слушать',
   'music.player.pause': 'Пауза',
   'music.player.seek': 'Позиция воспроизведения',
-  'music.score.notation': 'Партитура',
   'music.score.abcText': 'Показать текст ABC',
   'music.score.notationView': 'Показать ноты',
   'music.score.unavailable': 'Эту партитуру пока нельзя отрисовать, но текст ABC доступен.',
@@ -6118,7 +6127,6 @@ export const ru: Record<keyof typeof zh, string> = {
   'music.editParams': 'Изменить параметры',
   'music.retryAlternate': 'Запасной вариант',
   'music.confirm.alternate': 'Повторить запасным маршрутом. Если в исходном запросе были точная длительность / BPM, запасной вариант может их не сохранить. Отправка только после подтверждения.',
-  'music.nowPlaying': 'Текущее произведение',
   'music.details': 'Детали параметров',
   'music.score': 'Редактируемая партитура (ABC)',
   'music.hasScore': 'Партитура',
@@ -6142,5 +6150,12 @@ export const ru: Record<keyof typeof zh, string> = {
   'music.error.needPrompt': 'Сначала опишите песню',
   'music.error.masterNeedsLyrics': 'Для уровня Master нужен текст: напишите его или используйте автоматическое создание',
   'music.confirm.clear': 'Очистить всю историю музыки? Аудиофайлы также будут удалены.',
+  'music.history.open': 'История · {count}',
+  'music.drawer.close': 'Закрыть',
+  'music.menu.more': 'Ещё',
+  'music.tab.score': 'Ноты',
+  'music.score.play': 'Играть ноты',
+  'music.score.stop': 'Стоп',
+  'music.confirm.deleteEntry': 'Удалить это произведение? Аудиофайл тоже будет удалён.',
 
 }

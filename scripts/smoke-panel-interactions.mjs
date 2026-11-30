@@ -972,21 +972,35 @@ const musicPanel = () => {
 const buttonWithText = (scope, text) => [...scope.querySelectorAll('button')]
   .find(entry => (entry.textContent ?? '').trim() === text)
 
-/** Select one history card by its title (the card's name button). */
+/** The history lives in a drawer now: open it if it is closed. */
+const openHistoryDrawer = async () => {
+  if (musicPanel().querySelector('[data-history-drawer]') !== null) return
+  const open = musicPanel().querySelector('[data-history-open]')
+  assert.ok(open !== null, 'the header offers the history button')
+  open.dispatchEvent(click())
+  await waitForSelector(musicPanel(), '[data-history-drawer]')
+}
+
+/** Select one history entry by its title through the drawer. */
 const selectMusicEntry = async (title) => {
+  await openHistoryDrawer()
   const card = [...musicPanel().querySelectorAll('article')].find(entry => (entry.textContent ?? '').includes(title))
   assert.ok(card !== undefined, `the music history offers 「${title}」`)
   card.querySelector('button[class*="_historyName"]').dispatchEvent(click())
   await tick(80)
 }
 
-/** Click a labeled button inside ONE history card (the panel has one per entry). */
-const clickInMusicCard = async (title, text) => {
-  const card = [...musicPanel().querySelectorAll('article')].find(entry => (entry.textContent ?? '').includes(title))
-  assert.ok(card !== undefined, `the music history offers 「${title}」`)
-  const button = buttonWithText(card, text)
-  assert.ok(button !== undefined, `「${title}」 offers 「${text}」`)
-  button.dispatchEvent(click())
+/** Click a labeled item inside the selected entry's 「…」 menu. */
+const clickInMoreMenu = async (text) => {
+  const more = musicPanel().querySelector('[data-music-more]')
+  assert.ok(more !== null, 'the hero offers the more menu')
+  more.dispatchEvent(click())
+  await tick(60)
+  const menu = musicPanel().querySelector('[role="menu"]')
+  assert.ok(menu !== null, 'the more menu opens')
+  const item = [...menu.querySelectorAll('[role="menuitem"]')].find(entry => (entry.textContent ?? '').includes(text))
+  assert.ok(item !== undefined, `the more menu offers 「${text}」`)
+  item.dispatchEvent(click())
   await tick(80)
 }
 
@@ -1015,8 +1029,8 @@ await check('M1 「放到画布」 imports once, then the workbench shows a play
   await openWorkspace('音乐')
   await waitForSelector(view, '[data-music-workspace]')
   await selectMusicEntry('晚风')
-  const add = buttonWithText(musicPanel(), '放到画布')
-  assert.ok(add !== undefined, 'the history card offers 「放到画布」')
+  const add = [...musicPanel().querySelectorAll('button')].find(entry => entry.getAttribute('aria-label') === '放到画布')
+  assert.ok(add !== undefined, 'the hero offers the 「放到画布」 icon button')
   add.dispatchEvent(click())
   const imported = await waitUntil(() => requestPaths.filter(path => path.endsWith('/music/canvas-import')).length > 0)
   assert.ok(imported, 'the host was asked to copy the audio')
@@ -1039,7 +1053,7 @@ await check('M2 改谱 and 改编 both carry the entry they continued from', asy
   await waitForSelector(view, '[data-music-workspace]')
   await selectMusicEntry('晚风')
 
-  await clickInMusicCard('晚风', '改谱')
+  await clickInMoreMenu('改谱')
   // 改谱 preloads the score and the prompt, so it is submittable as-is.
   const scoreSent = await submitMusic()
   assert.equal(scoreSent.play, 'score')
@@ -1047,7 +1061,7 @@ await check('M2 改谱 and 改编 both carry the entry they continued from', asy
 
   await openWorkspace('音乐')
   await selectMusicEntry('晚风')
-  await clickInMusicCard('晚风', '改编它')
+  await clickInMoreMenu('改编它')
   await waitUntil(() => musicPanel().querySelector('#music-reference') !== null)
   await tick(120)
   const coverSent = await submitMusic()
