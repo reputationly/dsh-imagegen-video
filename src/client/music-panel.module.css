@@ -347,6 +347,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   color: var(--dsw-alias-label-primary);
   font-size: 11px;
   cursor: pointer;
+  text-decoration: none;
 }
 .smallButton:hover { border-color: var(--dsw-alias-brand-primary); }
 
