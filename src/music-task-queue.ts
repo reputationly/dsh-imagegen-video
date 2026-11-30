@@ -72,6 +72,12 @@ export class MusicTaskQueue {
           ...request.coverMode === undefined ? {} : { coverMode: request.coverMode },
           ...request.coverStrength === undefined ? {} : { coverStrength: request.coverStrength },
           ...(request.abc ?? '').trim() === '' ? {} : { abc: request.abc },
+          // The version chain must survive a restart: the new entry is written
+          // when the resumed task finishes, long after the browser is gone.
+          ...request.sourceEntryId === undefined ? {} : { sourceEntryId: request.sourceEntryId },
+          // The video a score was written for: without it a task that finishes
+          // after a restart can never be mixed, even though it was paid for.
+          ...request.targetVideo === undefined ? {} : { targetVideo: request.targetVideo },
           // referenceAudio bytes are input-only and intentionally not written here:
           // pending state exists to resume polling without repaying, not to mirror
           // a multi-megabyte upload into JSON. A post-restart retry asks the user
@@ -84,7 +90,11 @@ export class MusicTaskQueue {
     })
   }
 
-  dispose(): void { this.unsubscribeSubmit() }
+  dispose(): void {
+    this.unsubscribeSubmit()
+    for (const controller of this.controllers.values()) controller.abort()
+    this.controllers.clear()
+  }
 
   subscribe(listener: (task: MusicTask) => void): () => void {
     this.listeners.add(listener)
@@ -174,6 +184,8 @@ export class MusicTaskQueue {
           ...entry.request.coverMode === undefined ? {} : { coverMode: entry.request.coverMode },
           ...entry.request.coverStrength === undefined ? {} : { coverStrength: entry.request.coverStrength },
           ...(entry.request.abc ?? '').trim() === '' ? {} : { abc: entry.request.abc },
+          ...entry.request.sourceEntryId === undefined ? {} : { sourceEntryId: entry.request.sourceEntryId },
+          ...entry.request.targetVideo === undefined ? {} : { targetVideo: entry.request.targetVideo },
           ...entry.request.priceCny === undefined ? {} : { priceCny: entry.request.priceCny },
           ...entry.channelId === undefined ? {} : { channelId: entry.channelId },
           channel: entry.channelName,
@@ -193,11 +205,20 @@ export class MusicTaskQueue {
     return read.corrupt === undefined ? { restored } : { restored, error: read.corrupt }
   }
 
-  retry(id: string, alternate = false): MusicTask | undefined {
+  /**
+   * Re-submit one finished task's request.
+   *
+   * `prepared` lets the caller hand in a request it has already re-validated
+   * against the world as it is now (the routes re-measure a video score before a
+   * second charge). Without it the previous request is reused verbatim, which is
+   * what a plain "try that again" wants.
+   */
+  retry(id: string, alternate = false, prepared?: MusicGenerateRequest): MusicTask | undefined {
     const previous = this.tasks.find(row => row.id === id)
     if (previous === undefined) return undefined
-    const request = alternate ? alternateMusicRequest(previous.request) : { ...previous.request }
-    if (request === undefined) return undefined
+    const base = prepared ?? (alternate ? alternateMusicRequest(previous.request) : { ...previous.request })
+    if (base === undefined) return undefined
+    const request = { ...base }
     delete request.resume
     if (!alternate && previous.remoteTaskId !== undefined && previous.errorCode !== 'upstream-failed' && previous.errorCode !== 'missing-result-url') {
       request.resume = { taskId: previous.remoteTaskId, submittedAt: previous.createdAt }

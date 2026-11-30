@@ -322,6 +322,14 @@ await check('M7 the music UI hides models and exposes the agreed creation flow',
   const panel = readFileSync(new URL('../src/client/MusicPanel.tsx', import.meta.url), 'utf8')
   const shell = readFileSync(new URL('../src/client/ImageGenPanel.tsx', import.meta.url), 'utf8')
   const locales = readFileSync(new URL('../src/client/locales.ts', import.meta.url), 'utf8')
+  // Both entry points for a video score, and the fact that they are the SAME
+  // action: the toolbar button and the menu item must not grow two code paths.
+  const nodeBody = readFileSync(new URL('../src/client/canvas/node-body.tsx', import.meta.url), 'utf8')
+  const menu = readFileSync(new URL('../src/client/canvas/context-menu.tsx', import.meta.url), 'utf8')
+  assert.equal(nodeBody.includes('A.requestVideoBgm(node)'), true, 'the clip hover toolbar starts a score')
+  assert.equal(menu.includes('A.requestVideoBgm(node)'), true, 'the clip context menu starts the same score')
+  assert.equal(nodeBody.includes("tt('canvas.videoBgm')"), true)
+  assert.equal(menu.includes("tt('canvas.videoBgm')"), true)
   assert.equal(panel.includes('<select'), false, 'the workbench must not grow a model dropdown')
   assert.equal(panel.includes('LYRIC_SEGMENTS'), true)
   assert.equal(panel.includes('music.submit'), true)
@@ -343,6 +351,383 @@ await check('M7 the music UI hides models and exposes the agreed creation flow',
   assert.equal(locales.includes('music.confirm.master'), false, 'the master price confirm key is gone')
   assert.equal(locales.includes('music.price.estimated'), false, 'the price estimate key is gone')
   assert.equal(locales.includes('music.route.'), false, 'unused route copy keys are gone')
+})
+
+await check('M8 one history entry copies its audio into the canvas asset library', async () => {
+  const filePath = join(dataRoot, 'entry-a-0.mp3')
+  writeFileSync(filePath, MP3)
+  const entry = {
+    id: 'entry-a',
+    createdAt: Date.now(),
+    title: '晚风',
+    play: 'song',
+    prompt: '温柔中文流行',
+    audios: [{ url: '/api/dsh-imagegen/music/file/entry-a-0.mp3', mime: 'audio/mpeg', bytes: MP3.length }],
+  }
+  const musicWith = audios => ({
+    list: async () => [{ ...entry, audios }],
+    remove: async () => undefined,
+    clear: async () => [],
+    readFile: async file => file === 'entry-a-0.mp3' ? { path: filePath, size: MP3.length, mime: 'audio/mpeg' } : undefined,
+  })
+  const calls = []
+  const canvas = {
+    putFile: async input => {
+      calls.push(input)
+      return {
+        assetId: 'asset-1',
+        url: '/api/dsh-imagegen/canvas/asset/asset-1',
+        mime: input.mime,
+        bytes: input.data.byteLength,
+        width: 0,
+        height: 0,
+        kind: 'file',
+        name: input.name,
+        origin: input.origin,
+        originId: input.originId,
+      }
+    },
+  }
+  const post = async (deps, payload) => {
+    const routes = host.makeRoutes({
+      settings: { describe: () => [], mutate: async () => {}, writable: true },
+      music: deps.music ?? musicWith(entry.audios),
+      ...deps.canvas === undefined ? {} : { canvas: deps.canvas },
+    })
+    const route = routes.find(row => row.kind === 'exact' && row.path === '/api/dsh-imagegen/music/canvas-import')
+    assert.notEqual(route, undefined, 'the canvas-import route exists')
+    const server = createServer((req, res) => { void route.handler(req, res) })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dsh-imagegen/music/canvas-import`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      return await response.json()
+    } finally {
+      await new Promise(resolve => server.close(resolve))
+    }
+  }
+
+  const ok = await post({ canvas }, { entryId: 'entry-a' })
+  assert.equal(ok.ok, true, 'a known entry imports')
+  assert.equal(calls.length, 1, 'exactly one file reaches the canvas store')
+  assert.equal(calls[0].mime, 'audio/mpeg', 'the MIME comes from the bytes on disk, not the request')
+  assert.equal(calls[0].origin, 'generated')
+  assert.equal(calls[0].originId, 'entry-a')
+  assert.equal(calls[0].name, '晚风.mp3', 'the asset keeps a real audio suffix')
+  assert.equal(Buffer.from(calls[0].data).length, MP3.length)
+  assert.equal(ok.asset.kind, 'file')
+  assert.equal(ok.asset.name, '晚风.mp3')
+
+  const unsupported = await post({ canvas: {} }, { entryId: 'entry-a' })
+  assert.equal(unsupported.code, 'canvas-files-unsupported', 'a backend without file assets refuses by name')
+  assert.equal(calls.length, 1, 'nothing is copied when the backend cannot store it')
+
+  const missingEntry = await post({ canvas }, { entryId: 'nope' })
+  assert.equal(missingEntry.code, 'music-not-found')
+
+  const noAudio = await post({ canvas, music: musicWith([]) }, { entryId: 'entry-a' })
+  assert.equal(noAudio.code, 'music-audio-missing', 'an entry without audio is reported, not crashed on')
+
+  const goneFile = await post({
+    canvas,
+    music: { ...musicWith(entry.audios), readFile: async () => undefined },
+  }, { entryId: 'entry-a' })
+  assert.equal(goneFile.code, 'music-audio-missing', 'a pruned file is reported as missing audio')
+})
+
+await check('M9 derived takes remember their parent, root and generation', async () => {
+  // M4 leaves a real entry behind; the chain assertions count rows, so start clean.
+  await host.clearMusicHistory()
+  const write = async (prompt, extra = {}) => (await host.appendMusicHistory(
+    { play: 'score', prompt, abc: 'X:1\nK:C\nC D E', ...extra },
+    [{ bytes: MP3, mime: 'audio/mpeg' }],
+  ))[0]
+
+  const a = await write('第一版')
+  assert.equal(a.parentId, undefined, 'an original take has no parent')
+  assert.equal(a.generation, undefined, 'generation is omitted, not written as 1')
+
+  const b = await write('第二版', { sourceEntryId: a.id })
+  assert.equal(b.parentId, a.id)
+  assert.equal(b.rootId, a.id)
+  assert.equal(b.generation, 2)
+
+  const c = await write('第三版', { sourceEntryId: b.id })
+  assert.equal(c.parentId, b.id)
+  assert.equal(c.rootId, a.id, 'the root stays the first take, not the immediate parent')
+  assert.equal(c.generation, 3)
+
+  // A sibling: the second 改谱 from the same parent. Allowed on purpose.
+  const sibling = await write('第二版·另一条', { sourceEntryId: a.id })
+  assert.equal(sibling.generation, 2)
+  assert.equal(sibling.rootId, a.id)
+
+  const manual = await write('手工粘贴的谱')
+  assert.equal(manual.parentId, undefined, 'pasting a score invents no source')
+
+  const orphan = await write('来源已被淘汰', { sourceEntryId: 'entry-that-is-gone' })
+  assert.equal(orphan.parentId, undefined, 'an evicted source means "no source", not an error')
+  assert.equal(orphan.audios.length, 1, 'the paid audio still lands in history')
+
+  const listed = await host.listMusicHistory()
+  assert.equal(listed.length, 6)
+  assert.equal(listed[0].id, orphan.id, 'the newest take is first')
+
+  await host.clearMusicHistory()
+})
+
+await check('M10 the pending mirror and the restart path both keep sourceEntryId', async () => {
+  const source = (await host.appendMusicHistory(
+    { play: 'song', prompt: '母本', lyrics: 'la' },
+    [{ bytes: MP3, mime: 'audio/mpeg' }],
+  ))[0]
+
+  const upstream = await startUpstream()
+  try {
+    const runtime = new host.ImageGenerationRuntime(() => ({
+      channels: [{ id: 'default', preset: '', name: 'MusicChannel', apiUrl: upstream.base, apiKey: 'sk-test', apiUrlFull: false, models: [], videoModels: [] }],
+      defaultChannelId: 'default',
+    }))
+    const written = []
+    const queue = new host.MusicTaskQueue((request, signal) => runtime.runMusic(request, signal), 1, {
+      readPending: async () => ({ tasks: [] }),
+      writePending: async entry => { written.push(entry) },
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    queue.submit({ play: 'score', prompt: '从母本改谱', abc: 'X:1\nK:C\nC D E', sourceEntryId: source.id })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(written.length, 1, 'the in-flight render writes one pending row')
+    assert.equal(written[0].request.sourceEntryId, source.id, 'the chain survives a host restart')
+    queue.dispose()
+
+    // A video score's target must survive the same round trip: otherwise a task
+    // that finishes after a restart has no clip to mix onto, and the ¥0.8 spent
+    // on it can only be re-spent.
+    const scored = []
+    const scoredQueue = new host.MusicTaskQueue((request, signal) => runtime.runMusic(request, signal), 1, {
+      readPending: async () => ({ tasks: [] }),
+      writePending: async entry => { scored.push(entry) },
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    scoredQueue.submit({
+      play: 'video-bgm',
+      prompt: '温暖的弦乐',
+      durationSeconds: 10,
+      durationMode: 'exact',
+      targetVideo: { url: '/api/dsh-imagegen/video/file/clip-0.mp4', mime: 'video/mp4', durationSeconds: 10, title: '镜头一', canvasId: 'canvas-1' },
+    })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(scored.length, 1, 'the in-flight video score wrote one pending row')
+    assert.equal(scored[0].request.targetVideo.canvasId, 'canvas-1', 'the clip travels with the pending row')
+    scoredQueue.dispose()
+
+    let restoredScore
+    const scoredRestore = new host.MusicTaskQueue(async request => {
+      restoredScore = request
+      return { audios: [] }
+    }, 1, {
+      readPending: async () => ({ tasks: scored }),
+      writePending: async () => {},
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    await scoredRestore.restorePending()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(restoredScore.targetVideo.durationSeconds, 10, 'the resumed score still knows its clip')
+    assert.equal(restoredScore.targetVideo.title, '镜头一')
+    scoredRestore.dispose()
+
+    // And the restart path rebuilds the same request, so the finished row still
+    // chains even though the browser that submitted it is long gone.
+    let seen
+    const restored = new host.MusicTaskQueue(async request => {
+      seen = request
+      return { audios: [] }
+    }, 1, {
+      readPending: async () => ({ tasks: written }),
+      writePending: async () => {},
+      removePending: async () => {},
+      recordFailure: () => {},
+    })
+    await restored.restorePending()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(seen.sourceEntryId, source.id, 'the resumed request still names its source')
+    restored.dispose()
+  } finally {
+    await upstream.close()
+    await host.clearMusicHistory()
+  }
+})
+
+/** The two route paths these checks post to (the host exports no path constants). */
+const MUSIC_SUBMIT = '/api/dsh-imagegen/music/tasks/submit'
+const MUSIC_RETRY = '/api/dsh-imagegen/music/tasks/retry'
+
+/** POST one body to one exact route and return its JSON envelope. */
+async function postRoute(routes, path, payload) {
+  const route = routes.find(row => row.kind === 'exact' && row.path === path)
+  assert.notEqual(route, undefined, `route ${path} exists`)
+  const server = createServer((req, res) => { void route.handler(req, res) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    return await response.json()
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+}
+
+await check('M11 a video score is measured before it is queued, and refuses for free', async () => {
+  const upstream = await startUpstream()
+  let runtime
+  try {
+    const channelView = {
+      channels: [{ id: 'default', preset: '', name: 'MusicChannel', apiUrl: upstream.base, apiKey: 'sk-test', apiUrlFull: false, models: [], videoModels: [] }],
+      defaultChannelId: 'default',
+    }
+    runtime = new host.ImageGenerationRuntime(() => channelView)
+    const probeWith = (probe, available = true) => ({
+      available: () => available,
+      describe: () => 'fake ffprobe',
+      probe: async url => {
+        if (url.includes('missing')) throw new host.ClipBgmError('video-unresolvable', '这条视频的本地文件已不在')
+        return { path: '/tmp/fake.mp4', probe }
+      },
+    })
+    const video = { url: '/api/dsh-imagegen/video/file/clip-0.mp4', mime: 'video/mp4', title: '镜头一', nodeId: 'node-1', canvasId: 'canvas-1' }
+    const routesFor = probe => host.makeRoutes({
+      settings: { describe: () => [], mutate: async () => {}, writable: true },
+      // The submit route gates on the CHANNEL VIEW, not on the runtime's own.
+      resolveChannels: () => channelView,
+      runtime,
+      bgm: probeWith(probe),
+    })
+    const h264 = { durationSeconds: 3.2, hasAudio: false, width: 1080, height: 1920, displayWidth: 1080, displayHeight: 1920, codecName: 'h264', formatName: 'mov,mp4,m4a,3gp,3g2,mj2' }
+
+    const ok = await postRoute(routesFor(h264), MUSIC_SUBMIT, { play: 'video-bgm', prompt: '温暖的弦乐', targetVideo: video })
+    assert.equal(ok.ok, true, JSON.stringify(ok))
+    assert.equal(ok.task.request.play, 'video-bgm', 'the parser must not rewrite video-bgm into a song')
+    assert.equal(ok.task.request.priceCny, 0.8, 'one precise ACE-Step render')
+    assert.equal(ok.task.request.durationSeconds, 5, 'a 3.2s clip is scored at the 5s floor')
+    assert.equal(ok.task.request.durationMode, 'exact')
+    assert.equal(ok.task.request.targetVideo.durationSeconds, 3.2, 'the target keeps the MEASURED length')
+    assert.equal(ok.task.request.targetVideo.canvasId, 'canvas-1', 'the canvas lineage survives parsing')
+
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const body = upstream.state.submits.at(-1)
+    assert.equal(body.metadata.task_type, 't2m', 'video scores are t2m, never cover')
+    assert.equal(body.metadata.audio_duration, 5)
+    assert.equal('lyrics' in body.metadata, false, 'no lyrics reach the engine')
+    assert.equal('reference_audio' in body.metadata, false, 'the clip is never uploaded')
+
+    const entries = await host.listMusicHistory()
+    assert.equal(entries[0].targetVideo.canvasId, 'canvas-1', 'the history row remembers the clip')
+    assert.equal(entries[0].targetVideo.durationSeconds, 3.2)
+
+    const tooLong = await postRoute(routesFor({ ...h264, durationSeconds: 301.4 }), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: video })
+    assert.equal(tooLong.code, 'video-too-long')
+    assert.equal(tooLong.ok, false)
+
+    const vp9 = await postRoute(routesFor({ ...h264, codecName: 'vp9', formatName: 'matroska,webm' }), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: video })
+    assert.equal(vp9.code, 'bgm-unsupported-video', 'a webm clip is refused rather than silently re-encoded')
+
+    const gone = await postRoute(routesFor(h264), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: { ...video, url: '/api/dsh-imagegen/video/file/missing-0.mp4' } })
+    assert.equal(gone.code, 'video-unresolvable')
+
+    const noTools = await postRoute(host.makeRoutes({
+      settings: { describe: () => [], mutate: async () => {}, writable: true },
+      resolveChannels: () => channelView,
+      runtime,
+      bgm: { available: () => false, describe: () => 'ffmpeg: not found', probe: async () => { throw new host.ClipBgmError('bgm-tools-missing', '需要 ffprobe 才能检查视频') } },
+    }), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: video })
+    assert.equal(noTools.code, 'bgm-tools-missing', 'a host without ffmpeg refuses before charging')
+
+    // ffprobe present, ffmpeg absent: `probe()` would happily answer, so only a
+    // complete-capability gate can refuse this BEFORE the charge. Without it the
+    // user pays, the score renders, and the mix fails later.
+    const ffprobeOnly = await postRoute(host.makeRoutes({
+      settings: { describe: () => [], mutate: async () => {}, writable: true },
+      resolveChannels: () => channelView,
+      runtime,
+      bgm: probeWith(h264, false),
+    }), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', targetVideo: video })
+    assert.equal(ffprobeOnly.code, 'bgm-tools-missing', 'ffprobe alone is not enough: mixing needs ffmpeg too')
+
+    const noTarget = await postRoute(routesFor(h264), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x' })
+    assert.equal(noTarget.code, 'invalid-request')
+
+    const withLyrics = await postRoute(routesFor(h264), MUSIC_SUBMIT, { play: 'video-bgm', prompt: 'x', lyrics: '唱点什么', targetVideo: video })
+    assert.equal(withLyrics.code, 'invalid-request', 'lyrics are refused instead of silently ignored')
+
+    const submitsAfterRefusals = upstream.state.submits.length
+    assert.equal(submitsAfterRefusals, 1, 'nothing was queued or charged by the refusals')
+
+    // A retry is a second charge, so it re-runs the same free preflight.
+    const retry = await postRoute(routesFor({ ...h264, codecName: 'vp9', formatName: 'matroska,webm' }), MUSIC_RETRY, { id: ok.task.id })
+    assert.equal(retry.code, 'bgm-unsupported-video', 'retry refuses a clip that is no longer mixable')
+    assert.equal(upstream.state.submits.length, 1, 'the refused retry never reached the engine')
+
+    // A retry re-measures instead of reusing the stale target: the clip may have
+    // been re-cut since the first attempt.
+    const remeasured = await postRoute(routesFor({ ...h264, durationSeconds: 8.4 }), MUSIC_RETRY, { id: ok.task.id })
+    assert.equal(remeasured.ok, true, JSON.stringify(remeasured))
+    assert.equal(remeasured.task.request.play, 'video-bgm')
+    assert.equal(remeasured.task.request.durationSeconds, 9, 'retry scores the re-measured length (8.4s -> 9s)')
+    assert.equal(remeasured.task.request.targetVideo.durationSeconds, 8.4, 'and records what the file really is')
+  } finally {
+    // The submitted scores are still polling when the assertions end; leaving
+    // them running keeps the engine's poll timers — and this process — alive
+    // for the full upstream timeout.
+    runtime?.musicQueue.dispose()
+    await upstream.close()
+    await host.clearMusicHistory()
+  }
+})
+
+await check('M12 a 200 that is really a web page is refused, not stored as music', async () => {
+  // A gateway answered with HTML (wrong base URL, or a login page): the download
+  // is "successful" and the bytes are not audio. Storing them would spend the
+  // money and leave the user with a player that plays silence.
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (req.method === 'POST' && url.pathname === '/v1/videos') {
+      req.resume()
+      req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: 'html-task', status: 'queued' })) })
+      return
+    }
+    if (url.pathname === '/v1/videos/html-task') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ id: 'html-task', status: 'succeeded', metadata: { url: `http://127.0.0.1:${server.address().port}/portal`, duration: 30 } }))
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end('<!doctype html><html><body>请先登录</body></html>')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const runtime = new host.ImageGenerationRuntime(() => ({
+      channels: [{ id: 'default', preset: '', name: 'MusicChannel', apiUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'sk-test', apiUrlFull: false, models: [], videoModels: [] }],
+      defaultChannelId: 'default',
+    }))
+    await host.clearMusicHistory()
+    const failure = await runtime.runMusic({ play: 'song', tier: 'standard', prompt: '被网页顶替的音频', lyrics: '[Verse]\nla' })
+      .then(() => undefined, error => error)
+    assert.notEqual(failure, undefined, 'an HTML body is a failure, not a track')
+    assert.equal(failure.code, 'not-audio', `expected not-audio, got ${failure?.code}: ${failure?.message}`)
+    assert.match(failure.message, /不是音频文件/)
+    assert.equal((await host.listMusicHistory()).length, 0, 'nothing is persisted for a non-audio body')
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
 })
 
 rmSync(dataRoot, { recursive: true, force: true })

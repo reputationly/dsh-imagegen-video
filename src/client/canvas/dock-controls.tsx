@@ -12,7 +12,7 @@ import {
   AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceAround,
   ArrowDownToLine, ArrowUpToLine,
   Bold, BookOpen, BringToFront, ChevronDown, Copy, Download, Eraser, Eye, EyeOff, Expand, FileText as FileTextIcon, Film, FolderX, Hand, Image as ImageIcon,
-  Ellipsis, GitBranch, History, Keyboard, Layers, LayoutGrid, ListChecks, Lock, LockOpen, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Palette, Pencil, Plus, Redo2, Scissors, Search, SendHorizonal, SendToBack, Share2, Sparkles, Star, TextSearch,
+  Ellipsis, GitBranch, History, Keyboard, Layers, LayoutGrid, ListChecks, Lock, LockOpen, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Music, Palette, Pencil, Plus, Redo2, Scissors, Search, SendHorizonal, SendToBack, Share2, Sparkles, Star, TextSearch,
   Shrink, SquareDashedMousePointer, Trash2, Type, Undo2, Upload, Video, Wand2, Wallpaper, X,
 } from 'lucide-react'
 import { tt } from '../helpers.ts'
@@ -22,7 +22,7 @@ import { shortcutKeysFor } from '../ShortcutHelp.tsx'
 import css from '../canvas-workspace.module.css'
 
 
-export type ToolbarIconName = 'new' | 'select' | 'pan' | 'image' | 'text' | 'file' | 'sketch' | 'eraser' | 'trash' | 'undo' | 'redo' | 'fit' | 'arrange' | 'minimap' | 'background' | 'template' | 'download' | 'duplicate' | 'sparkle' | 'send' | 'close' | 'deleteProject' | 'annotate' | 'removeBg' | 'layers' | 'bold' | 'color' | 'skill' | 'upload' | 'expand' | 'favorite' | 'favoriteFilled' | 'help' | 'workflow' | 'timeline' | 'fullscreen' | 'exitFullscreen' | 'video' | 'snap' | 'connections' | 'catalog' | 'search' | 'health' | 'more' | 'chevronDown' | 'history' | 'alignLeft' | 'alignCenterH' | 'alignRight' | 'alignTop' | 'alignCenterV' | 'alignBottom' | 'distributeH' | 'distributeV' | 'layerFront' | 'layerBack' | 'layerForward' | 'layerBackward' | 'lock' | 'unlock' | 'hide' | 'show'
+export type ToolbarIconName = 'new' | 'select' | 'pan' | 'image' | 'text' | 'file' | 'sketch' | 'eraser' | 'trash' | 'undo' | 'redo' | 'fit' | 'arrange' | 'minimap' | 'background' | 'template' | 'download' | 'duplicate' | 'sparkle' | 'send' | 'close' | 'deleteProject' | 'annotate' | 'removeBg' | 'layers' | 'bold' | 'color' | 'skill' | 'upload' | 'expand' | 'favorite' | 'favoriteFilled' | 'help' | 'workflow' | 'timeline' | 'fullscreen' | 'exitFullscreen' | 'video' | 'snap' | 'connections' | 'catalog' | 'search' | 'health' | 'more' | 'chevronDown' | 'history' | 'alignLeft' | 'alignCenterH' | 'alignRight' | 'alignTop' | 'alignCenterV' | 'alignBottom' | 'distributeH' | 'distributeV' | 'layerFront' | 'layerBack' | 'layerForward' | 'layerBackward' | 'lock' | 'unlock' | 'hide' | 'show' | 'music'
 
 /** Lucide icons (stroke matches the DSH line style); one shared component so
  *  every dock/toolbar icon comes from the same well-drawn set. */
@@ -75,6 +75,7 @@ export function ToolbarIcon({ name, size = 16 }: { name: ToolbarIconName; size?:
     case 'exitFullscreen': return <Shrink {...common} />
     // 空态快捷卡与左下工具排：视频节点入口、网格吸附、连线显隐。
     case 'video': return <Video {...common} />
+    case 'music': return <Music {...common} />
     case 'snap': return <Magnet {...common} />
     case 'connections': return <Share2 {...common} />
     // 一个「展开还有别的」的箭头，挂在主按钮旁边：主按钮做主动作，箭头只开菜单。

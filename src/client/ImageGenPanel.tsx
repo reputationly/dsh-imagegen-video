@@ -34,7 +34,7 @@ import { GatewayStatus, gatewayCopyKey } from './gateway-status.tsx'
 import { SignalsButton, SignalsPanel } from './SignalsPanel.tsx'
 import { GenerationLoading } from './GenerationLoading.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
-import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, ProductSetDraft, ProductSetSlot, VideoHistoryEntry, VideoTaskSummary } from '../protocol.ts'
+import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, ProductSetDraft, ProductSetSlot, VideoHistoryEntry, VideoTaskSummary, MusicVideoTarget } from '../protocol.ts'
 import { AGENT_IMAGE_API } from '../protocol.ts'
 import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-scope.ts'
 import { imageModelOptions, videoModelOptions } from './settings-scope.ts'
@@ -721,13 +721,14 @@ type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'o
 /**
  * What the panel hands the canvas when the user asks to add something.
  *
- * Images are imported by COPY (the host writes them into the canvas asset
- * store); a clip is imported BY REFERENCE (its served URL), because copying a
- * clip would duplicate tens of megabytes per node.
+ * Images and audio are imported by COPY (the host writes them into the canvas
+ * asset store); a clip is imported BY REFERENCE (its served URL), because copying
+ * a clip would duplicate tens of megabytes per node.
  */
 type CanvasImportRequest =
   | { source: 'history' | 'gallery'; entryId: string; imageIndex: number }
-  | { source: 'video'; url: string; mime: string; duration?: number; title?: string }
+  | { source: 'music'; entryId: string }
+  | { source: 'video'; url: string; mime: string; duration?: number; title?: string; canvasId?: string }
   | { source: 'annotate'; dataUrl: string }
 
 type GalleryFilter = string
@@ -1063,6 +1064,13 @@ export function ImageGenPanel(props: {
   const [tab, setTab] = useState<PanelTab>(() => takeGalleryRequest() ? 'gallery' : 'text')
   const [workspace, setWorkspace] = useState<PanelWorkspace>('normal')
   const [canvasImportRequest, setCanvasImportRequest] = useState<CanvasImportRequest | undefined>()
+  /**
+   * The clip a 「配乐」 click is about, handed to the music workspace once.
+   *
+   * One-shot on purpose, like `openCanvasId`: leaving it set would put the music
+   * panel back into video-bgm every time the user returns to it.
+   */
+  const [musicVideoTarget, setMusicVideoTarget] = useState<MusicVideoTarget | undefined>()
   /** Switch to a normal-generation tab, leaving any task workspace. */
   const openTab = (next: PanelTab): void => {
     setWorkspace('normal')
@@ -1084,6 +1092,44 @@ export function ImageGenPanel(props: {
     setCanvasImportRequest({ source, entryId, imageIndex })
     setWorkspace('canvas')
   }
+  /**
+   * Put one music history entry on the canvas.
+   *
+   * The host copies the bytes into the canvas asset store (the music history has
+   * a 30-entry retention cap, and a canvas must not lose its audio because of it),
+   * so the request only carries the entry id.
+   */
+  const addMusicToCanvas = useCallback((entryId: string): void => {
+    setCanvasImportRequest({ source: 'music', entryId })
+    setWorkspace('canvas')
+  }, [])
+  /**
+   * A scored clip finished mixing.
+   *
+   * The new clip is already in the video history (the host wrote it), so this
+   * only refreshes the list and puts a video node on the canvas the score was
+   * written for — never on whichever canvas happens to be open.
+   */
+  const acceptMixedVideo = useCallback((video: { url: string; mime: string; duration?: number; canvasId?: string; title?: string }): void => {
+    void api.videoHistoryList().then(entries => setVideoHistory(entries)).catch(() => { /* the panel refetches on next mount */ })
+    if (video.canvasId === undefined || video.canvasId === '') return
+    setOpenCanvasId(video.canvasId)
+    setCanvasImportRequest({
+      source: 'video',
+      url: video.url,
+      mime: video.mime,
+      ...video.duration === undefined ? {} : { duration: video.duration },
+      ...video.title === undefined ? {} : { title: video.title },
+      canvasId: video.canvasId,
+    })
+    setWorkspace('canvas')
+  }, [api])
+
+  /** 「配乐」 from a canvas clip: carry the source into the music workspace. */
+  const openVideoBgm = useCallback((target: MusicVideoTarget): void => {
+    setMusicVideoTarget(target)
+    setWorkspace('music')
+  }, [])
   const [prompt, setPrompt] = useState('')
   const [size, setSize] = useState<string>('auto')
   const [quality, setQuality] = useState<string>('auto')
@@ -4331,6 +4377,7 @@ export function ImageGenPanel(props: {
                   .then(entries => setVideoHistory(entries))
                   .catch(() => { /* the next stitch tries again */ })
               }}
+              onVideoBgmRequest={openVideoBgm}
               onOpenSettings={() => { openSettings() }}
             />
           ) : null}
@@ -4371,7 +4418,14 @@ export function ImageGenPanel(props: {
 
           {/* ------------------------------------------------------ music studio */}
           {workspace === 'music' ? (
-            <MusicPanel api={api} active={active && workspace === 'music'} />
+            <MusicPanel
+              api={api}
+              active={active && workspace === 'music'}
+              onAddToCanvas={addMusicToCanvas}
+              videoTarget={musicVideoTarget}
+              onVideoTargetHandled={() => { setMusicVideoTarget(undefined) }}
+              onVideoProduced={acceptMixedVideo}
+            />
           ) : null}
 
           {/* -------------------------------------------------- video studio */}

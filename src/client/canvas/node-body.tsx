@@ -188,6 +188,10 @@ export interface NodeBodyActions {
   grabVideoFrame: (node: CanvasNode) => void
   continueFromClip: (node: CanvasNode) => void
   favoriteVideoNode: (node: CanvasNode) => void
+  /** 给这段视频配乐：切到音乐工作台并带上来源。 */
+  requestVideoBgm: (node: CanvasNode) => void
+  /** 成片加载出真实画面尺寸后，把节点改成它自己的比例（只对未动过默认尺寸的节点生效）。 */
+  fitClipNodeToVideo: (node: CanvasNode, videoWidth: number, videoHeight: number) => void
   runStoryboard: (node: CanvasNode) => void
   submitShot: (node: CanvasNode, index: number) => void
   startStoryboardStitch: (ids: string[]) => void
@@ -575,6 +579,9 @@ return <>
                 // seek without any asset copy inside the canvas.
                 src={video.url}
                 onPointerDown={event => event.stopPropagation()}
+                // The document has no idea whether this clip is landscape or a
+                // phone video; the element does, one tick later.
+                onLoadedMetadata={event => { A.fitClipNodeToVideo(node, event.currentTarget.videoWidth, event.currentTarget.videoHeight) }}
                 onError={() => A.setBrokenVideoIds(previous => previous.has(node.id) ? previous : new Set(previous).add(node.id))}
               />
           : isGenerating || metadata.status === 'idle'
@@ -708,6 +715,8 @@ return <>
       <S.IconButton name="sparkle" label={tt('canvas.videoGrabFrame')} disabled={busyLabel !== undefined} onClick={() => { void A.grabVideoFrame(node) }} />
       <S.IconButton name="layers" label={tt('canvas.storyboard.grabLastFrame')} disabled={busyLabel !== undefined} onClick={() => { void A.continueFromClip(node) }} />
       <S.IconButton name="favorite" label={tt('canvas.videoFavorite')} disabled={busyLabel !== undefined || video.entryId === undefined} onClick={() => { A.favoriteVideoNode(node) }} />
+      {/* 配乐要的就是这段成片，所以它和下载/收藏同排，而不是藏进菜单。 */}
+      <S.IconButton name="music" label={tt('canvas.videoBgm')} disabled={busyLabel !== undefined || (video.url ?? '') === ''} onClick={() => { A.requestVideoBgm(node) }} />
       <S.IconButton name="expand" label={tt('canvas.videoPreview')} onClick={() => { A.setVideoPreviewNodeId(node.id) }} />
     </> : null}
     {node.type === 'image' && hasImage ? <>
