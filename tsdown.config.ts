@@ -160,7 +160,7 @@ const clientConfig: UserConfig = {
     // 不会连带把 `three/examples/jsm/loaders/GLTFLoader.js` 也打进来。漏掉的那
     // 一个会退化成 `require(...)`，而宿主的加载器没有这条 require —— 报错是
     // 「unexpected require」，读起来像是插件在乱加载东西，实际是清单少了一行。
-    alwaysBundle: ['lucide-react', '@xyflow/react', '@xyflow/system', 'zustand', 'classcat', 'three', 'three/examples/jsm/loaders/GLTFLoader.js'],
+    alwaysBundle: ['lucide-react', '@xyflow/react', '@xyflow/system', 'zustand', 'classcat', 'three', 'three/examples/jsm/loaders/GLTFLoader.js', 'abcjs', 'abcjs/dist/abcjs-basic-min.js'],
   },
   define: {
     'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production'),

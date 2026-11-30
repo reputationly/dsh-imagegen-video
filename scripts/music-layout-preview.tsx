@@ -48,7 +48,46 @@ function previewWavDataUri(seconds = 1): string {
   return `data:audio/wav;base64,${btoa(binary)}`
 }
 
-const audio = { url: previewWavDataUri(1.2), mime: 'audio/wav', bytes: 19_244, duration: 53.8 }
+const audio = { url: previewWavDataUri(12), mime: 'audio/wav', bytes: 192_044, duration: 12 }
+
+/** A YuE2-shaped score: intro rests, then verse/pre-chorus/chorus vocal phrases. */
+const PREVIEW_ABC = `X:1
+T:
+M:4/4
+L:1/32
+Q:1/4=86
+V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
+V: Ins clef=treble name="Ins Melody" snm="Inst."
+K:Bb
+% intro
+V: Vocal
+z24z4"Bb"z4|"Bb"z32|
+V: Ins
+Z|z16z4d'4f'4g'4|
+% verse
+V: Vocal
+"Bb"z4d2c2d4c2d4f6f4z4|"Dm7"c2d2c2d2c4B2d6c4z8|"Ebmaj7"z4B4B4G2B6G4B4c2B2|"Bb"c2d4c2d4c2B4d6z8|
+V: Ins
+Z4|
+% chorus
+V: Vocal
+"Bb"z4d2c2d4c2d4f6f4z4|"Dm7"c2d2c2d2c4B2d6c4z8|"Ebmaj7"z4B4B4G2B6G4B4c2B2|"Bb"c2d4c2d4c2B4d6z8|
+V: Ins
+Z4|
+`
+
+const PREVIEW_LYRICS = `[Verse]
+晚霞落在回家的路口
+风把一周的疲惫吹瘦
+便利店的灯亮起来
+影子被拉得很长很长
+[Chorus]
+我们慢慢走 不急着回头
+把今天唱成温柔
+晚风穿过整条街
+路灯一盏一盏亮
+把烦恼留在身后
+明天又是新的一天`
 
 const songEntry: MusicHistoryEntry = {
   id: 'preview-music-entry-1',
@@ -57,14 +96,14 @@ const songEntry: MusicHistoryEntry = {
   play: 'song',
   tier: 'standard',
   prompt: '周五下班路上看到晚霞的中文轻流行，温柔但松弛',
-  lyrics: '[Verse]\n晚霞落在回家的路口\n风把一周的疲惫吹瘦\n[Chorus]\n我们慢慢走 不急着回头\n把今天唱成温柔',
+  lyrics: PREVIEW_LYRICS,
   durationSeconds: 54,
   seed: 20250308,
   channel: '默认渠道',
   model: 'music2',
   priceCny: 0.12,
   audios: [audio],
-  scoreAbc: 'X:1\nT:周五晚霞\nM:4/4\nL:1/8\nK:C\nC D E F|G2 G2 A2 G2|',
+  scoreAbc: PREVIEW_ABC,
   upstreamTaskId: 'preview-upstream-1',
 }
 
@@ -90,7 +129,10 @@ const runningTask: MusicTask = {
 }
 
 const variant = new URLSearchParams(window.location.search).get('case') ?? 'selected'
-const musicHistory: MusicHistoryEntry[] = variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry]
+// A driver may inject real library entries before the bundle runs (used for
+// manual screenshots against actual generated music; never committed data).
+const overrideEntries = (window as unknown as { __MUSIC_PREVIEW_ENTRIES__?: MusicHistoryEntry[] }).__MUSIC_PREVIEW_ENTRIES__
+const musicHistory: MusicHistoryEntry[] = overrideEntries ?? (variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry])
 const musicTasks: MusicTask[] = variant === 'bgm' ? [runningTask] : []
 
 const api = {

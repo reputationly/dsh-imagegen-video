@@ -23,7 +23,7 @@ export default {
   clean: true,
   deps: {
     neverBundle: [],
-    alwaysBundle: ['react', 'react-dom', 'lucide-react', '@deepseek-ai/dsh-client-ui-primitives', 'clsx'],
+    alwaysBundle: ['react', 'react-dom', 'lucide-react', '@deepseek-ai/dsh-client-ui-primitives', 'clsx', 'abcjs', 'abcjs/dist/abcjs-basic-min.js'],
   },
   plugins: [
     {

@@ -60,9 +60,6 @@
     "@deepseek-ai/schemastery": "^3.18.4"
   },
   "devDependencies": {
-    "@xyflow/react": "^12.12.1",
-    "lucide-react": "^1.41.0",
-    "three": "^0.187.0",
     "@deepseek-ai/cordis": "^4.0.2",
     "@deepseek-ai/dsh-api-remotes": "0.1.2-alpha.2",
     "@deepseek-ai/dsh-api-session-controller": "0.1.2-alpha.2",
@@ -91,12 +88,14 @@
     "@types/react": "~18.3.1",
     "@types/react-dom": "^18.3.5",
     "@types/three": "^0.187.0",
+    "@xyflow/react": "^12.12.1",
     "anser": "^2.3.5",
     "clsx": "^2.1.1",
     "diff": "^9.0.0",
     "jsdom": "25.0.1",
     "katex": "^0.18.11",
     "lightningcss": "1.33.0",
+    "lucide-react": "^1.41.0",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",
     "mdast-util-math": "^3.0.0",
@@ -113,6 +112,7 @@
     "react-dom": "^18.3.1",
     "shiki": "^4.5.0",
     "simple-icons": "16.31.0",
+    "three": "^0.187.0",
     "tsdown": "0.23.7",
     "typescript": "~5.7.2"
   },
@@ -203,5 +203,8 @@
     "test:history-group": "node scripts/smoke-history-group-images.mjs",
     "test:lan-auth": "node scripts/smoke-lan-bind-auth.mjs",
     "prepack": "tsdown"
+  },
+  "dependencies": {
+    "abcjs": "6.7.2"
   }
 }

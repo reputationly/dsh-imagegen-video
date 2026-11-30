@@ -12,6 +12,10 @@ import { errorMessage, tt } from './helpers.ts'
 import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier, MusicVideoTarget } from '../protocol.ts'
 import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
+import { useAudioPlayer, PlayerBar, InlinePlayer } from './music-player.tsx'
+import { LyricsPanel } from './music-lyrics-panel.tsx'
+import { MusicScoreView } from './music-score.tsx'
+import { lyricTimeline, scoreDurationSeconds } from '../music-lyrics-timing.ts'
 
 const POLL_INTERVAL_MS = 5_000
 const LYRIC_SEGMENTS = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'] as const
@@ -274,6 +278,30 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
   }, [videoTarget])
 
   const selected = history.find(entry => entry.id === selectedId) ?? history[0]
+
+  // One hidden <audio> drives the hero player, the karaoke lyrics and the
+  // score cursor; changing the selection pauses and rewinds it (the hook's
+  // own effect), and a 播放 click on a history card queues exactly one play.
+  const selectedAudioUrl = selected?.audios[0]?.url
+  const player = useAudioPlayer(selectedAudioUrl)
+  const [autoplayId, setAutoplayId] = useState<string | null>(null)
+  useEffect(() => {
+    if (autoplayId !== null && selected?.id === autoplayId && selected.audios[0] !== undefined) {
+      player.play()
+      setAutoplayId(null)
+    }
+  }, [autoplayId, selected, player])
+  const audioSeconds = player.duration ?? selected?.durationSeconds
+  const scoreSeconds = useMemo(() => scoreDurationSeconds(selected?.scoreAbc), [selected?.scoreAbc])
+  const scoreScale = audioSeconds !== undefined && audioSeconds > 0 && scoreSeconds !== null && scoreSeconds > 0
+    ? audioSeconds / scoreSeconds
+    : 1
+  const lyricsTiming = useMemo(
+    () => lyricTimeline(selected?.lyrics ?? '', selected?.scoreAbc, audioSeconds),
+    [selected?.lyrics, selected?.scoreAbc, audioSeconds],
+  )
+  const [showAbcText, setShowAbcText] = useState(false)
+  useEffect(() => { setShowAbcText(false) }, [selected?.id])
   /** Version facts for the selected entry: its number, its series, its parent. */
   const selectedVersion = useMemo(() => {
     if (selected === undefined) return undefined
@@ -772,7 +800,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                 <span className={css.taskStatus}>{statusLabel(unsavedCompletedTask.status)}</span>
               </div>
               <div className={`${css.warning} ${css.spacedTop}`}>{tt('music.task.unsavedHint')}{unsavedCompletedTask.resultHistoryError === undefined ? '' : ` ${unsavedCompletedTask.resultHistoryError}`}</div>
-              <audio controls preload="metadata" src={unsavedCompletedTask.resultAudio?.url} className={css.unsavedAudio} />
+              <InlinePlayer src={unsavedCompletedTask.resultAudio?.url} compact />
               <div className={css.taskActions}>
                 <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(unsavedCompletedTask.resultAudio?.url, tt('music.task.unsavedTitle')) }}>{tt('music.download')}</button>
               </div>
@@ -787,7 +815,12 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   <h2 className={css.heroTitle}>{selected.title}</h2>
                   <div className={css.heroMeta}>{formatTime(selected.createdAt)}</div>
                 </div>
-                {selected.audios[0] !== undefined ? <audio controls preload="metadata" src={selected.audios[0].url} /> : null}
+                {selected.audios[0] !== undefined ? (
+                  <>
+                    <audio ref={player.audioRef} preload="metadata" src={selected.audios[0].url} style={{ display: 'none' }} />
+                    <PlayerBar player={player} />
+                  </>
+                ) : null}
                 <div className={css.heroActions}>
                   {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(selected.audios[0]?.url, selected.title) }}>{tt('music.download')}</button> : null}
                   {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(selected) }}>{tt('music.cover.useEntry')}</button> : null}
@@ -844,10 +877,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                 </div>
               )}
               {selected.lyrics === undefined ? null : (
-                <details className={css.detailCard} open>
-                  <summary>{tt('music.lyrics.detail')}</summary>
-                  <pre>{selected.lyrics}</pre>
-                </details>
+                <LyricsPanel timeline={lyricsTiming} currentTime={player.currentTime} duration={audioSeconds} onSeek={player.seek} />
               )}
               <details className={css.detailCard}>
                 <summary>{tt('music.details')}</summary>
@@ -870,14 +900,29 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                 }, null, 2)}</pre>
               </details>
               {selected.scoreAbc !== undefined ? (
-                <details className={css.detailCard}>
-                  <summary>{tt('music.score')}</summary>
-                  <div className={css.detailActions}>
-                    <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button>
-                    <a className={css.smallButton} href={`data:text/plain;charset=utf-8,${encodeURIComponent(selected.scoreAbc)}`} download={`${selected.title || 'music-score'}.abc`}>{tt('music.scoreDownload')}</a>
+                <div className={css.detailCard} data-music-score-panel="">
+                  <div className={css.scoreHeader}>
+                    <span className={css.lyricsTitle}>{tt('music.score.notation')}</span>
+                    <div className={css.detailActions}>
+                      <button type="button" className={css.smallButton} onClick={() => { setShowAbcText(current => !current) }}>
+                        {showAbcText ? tt('music.score.notationView') : tt('music.score.abcText')}
+                      </button>
+                      <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button>
+                      <a className={css.smallButton} href={`data:text/plain;charset=utf-8,${encodeURIComponent(selected.scoreAbc)}`} download={`${selected.title || 'music-score'}.abc`}>{tt('music.scoreDownload')}</a>
+                    </div>
                   </div>
-                  <pre>{selected.scoreAbc}</pre>
-                </details>
+                  {showAbcText ? (
+                    <pre>{selected.scoreAbc}</pre>
+                  ) : (
+                    <MusicScoreView
+                      abc={selected.scoreAbc}
+                      currentTime={player.currentTime}
+                      playing={player.playing}
+                      scale={scoreScale}
+                      onSeek={player.seek}
+                    />
+                  )}
+                </div>
               ) : null}
             </>
           ) : (
@@ -906,6 +951,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   {(entry.generation ?? 1) > 1 ? <span>v{entry.generation}</span> : null}
                 </div>
                 <div className={css.historyActions}>
+                  {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { setSelectedId(entry.id); setAutoplayId(entry.id) }}>{tt('music.player.play')}</button> : null}
                   {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(entry.audios[0]?.url, entry.title) }}>{tt('music.download')}</button> : null}
                   {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(entry) }}>{tt('music.cover.useEntry')}</button> : null}
                   {onAddToCanvas !== undefined && entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(entry.id) }}>{tt('music.canvas.add')}</button> : null}

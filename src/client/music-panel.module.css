@@ -389,6 +389,111 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .historyEmpty { padding: 24px 14px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.6; text-align: center; }
 
 
+
+/* The workbench player: one hidden <audio> driven by these controls. */
+.player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.playButton {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-button-primary-label);
+  cursor: pointer;
+}
+.playerCompact .playButton { width: 28px; height: 28px; }
+.playButton:hover { filter: brightness(1.06); }
+.playerTrack {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  position: relative;
+}
+.playerTrack::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 5px;
+  border-radius: 3px;
+  background: var(--dsw-alias-border-l2);
+}
+.playerFill {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--dsw-alias-brand-primary);
+  pointer-events: none;
+}
+.playerTime {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+/* Karaoke lyrics: the panel scrolls inside itself, never the page. */
+.lyricsTitle { font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+.lyricsScroll {
+  max-height: 260px;
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 4px;
+}
+.lyricLineWrap { display: flex; flex-direction: column; }
+.lyricSection {
+  margin-top: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--dsw-alias-label-tertiary);
+}
+.lyricLine {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin: 0;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  border-radius: var(--dsw-radius-sm);
+  overflow-wrap: anywhere;
+  transition: color 160ms ease;
+}
+div.lyricLine { cursor: default; }
+.lyricLineActive {
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 700;
+}
+
+/* The engraved score. */
+.scoreHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.scoreEngrave { max-height: 380px; overflow-y: auto; min-height: 0; color: var(--dsw-alias-label-primary); }
+.scoreEngraveHost { overflow: visible; }
+.scoreEngraveHost svg { max-width: 100%; }
+:global(.score-sounding) { fill: var(--dsw-alias-brand-primary) !important; stroke: var(--dsw-alias-brand-primary) !important; }
+:global(.score-cursor) { stroke: var(--dsw-alias-brand-primary); }
+
 @media (prefers-reduced-motion: reduce) {
   .progressBar { animation: none; width: 100%; }
 }
