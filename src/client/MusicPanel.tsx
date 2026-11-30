@@ -16,6 +16,7 @@ import { useAudioPlayer, PlayerBar, InlinePlayer } from './music-player.tsx'
 import { onTablistKeyDown, tabIndexFor } from './tablist.ts'
 import { Download, ImagePlus, MoreHorizontal } from 'lucide-react'
 import { LyricsPanel } from './music-lyrics-panel.tsx'
+import { captureLyricChunks } from './music-lyric-capture.ts'
 import { MusicScoreView, type ScoreHandle } from './music-score.tsx'
 
 const POLL_INTERVAL_MS = 5_000
@@ -312,6 +313,61 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     setMenuOpen(false)
     setActiveTab('lyrics')
   }, [selected?.id])
+
+  // Lyric alignment: recognized once per entry, in the background, never
+  // blocking the stage. One run at a time; a second selection simply waits
+  // for its own effect pass after the first finishes.
+  const [timingStatus, setTimingStatus] = useState<{ available: boolean; phase?: string; completedBytes?: number; totalBytes?: number } | null>(null)
+  const [aligning, setAligning] = useState(false)
+  const aligningRef = useRef(false)
+  const alignedRef = useRef<Set<string>>(new Set())
+  const needsTiming = selected !== undefined && selected.lyrics !== undefined && selected.lyrics.trim() !== ''
+    && selected.lyricTiming === undefined && selected.play !== 'instrumental' && selected.play !== 'video-bgm'
+  useEffect(() => {
+    if (!needsTiming) return
+    let cancelled = false
+    const check = async (): Promise<void> => {
+      try {
+        const status = await api.musicLyricsTimingStatus()
+        if (!cancelled) setTimingStatus(status)
+      } catch { /* the hint simply stays hidden */ }
+    }
+    void check()
+    const interval = window.setInterval(() => { void check() }, 5000)
+    return () => { cancelled = true; window.clearInterval(interval) }
+  }, [needsTiming, api, selected?.id])
+  useEffect(() => {
+    if (!needsTiming || selected === undefined) return
+    if (timingStatus?.available !== true || (timingStatus.phase !== 'ready' && timingStatus.phase !== 'standby')) return
+    if (aligningRef.current || alignedRef.current.has(selected.id)) return
+    const audio = selected.audios[0]
+    if (audio === undefined) return
+    const entryId = selected.id
+    alignedRef.current.add(entryId)
+    aligningRef.current = true
+    setAligning(true)
+    void (async () => {
+      try {
+        const chunks = await captureLyricChunks(audio.url)
+        const entries = await api.musicLyricsTiming(entryId, chunks)
+        setHistory(entries)
+      } catch {
+        alignedRef.current.delete(entryId)
+      } finally {
+        aligningRef.current = false
+        setAligning(false)
+      }
+    })()
+  }, [needsTiming, timingStatus, selected, api])
+  const shiftTiming = useCallback((delta: number) => {
+    if (selected?.lyricTiming === undefined) return
+    const offsetSeconds = Math.round((selected.lyricTiming.offsetSeconds + delta) * 10) / 10
+    // The shift is instant locally and persists behind it; a failed save just
+    // means the next load reads the previous value.
+    setHistory(current => current.map(entry => entry.id === selected.id && entry.lyricTiming !== undefined
+      ? { ...entry, lyricTiming: { ...entry.lyricTiming, offsetSeconds } } : entry))
+    void api.musicLyricsTimingOffset(selected.id, offsetSeconds).then(entries => { setHistory(entries) }).catch(() => undefined)
+  }, [selected, api])
 
   // The drawer takes focus while it is open and gives it back to its button.
   useEffect(() => {
@@ -1020,7 +1076,27 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                     </div>
                     {shown === 'lyrics' && selected.lyrics !== undefined ? (
                       <div role="tabpanel" id="music-tabpanel-lyrics" aria-labelledby="music-tab-lyrics" className={css.tabPanel} data-music-tabpanel="">
-                        <LyricsPanel lyrics={selected.lyrics} />
+                        <LyricsPanel
+                          lyrics={selected.lyrics}
+                          timing={selected.lyricTiming}
+                          currentTime={player.currentTime}
+                          onSeek={player.seek}
+                        />
+                        {selected.lyricTiming !== undefined && selected.lyricTiming.lines.length > 0 ? (
+                          <div className={css.lyricTimingRow} data-lyric-timing-controls="">
+                            <button type="button" className={css.lyricTimingButton} onClick={() => { shiftTiming(-0.5) }}>{tt('music.lyrics.earlier')}</button>
+                            <button type="button" className={css.lyricTimingButton} onClick={() => { shiftTiming(0.5) }}>{tt('music.lyrics.later')}</button>
+                          </div>
+                        ) : aligning ? (
+                          <div className={css.lyricTimingRow} data-lyric-aligning="">{tt('music.lyrics.aligning')}</div>
+                        ) : needsTiming && timingStatus?.available === true && timingStatus.phase === 'downloading' ? (
+                          <div className={css.lyricTimingRow} data-lyric-status="">
+                            {tt('music.lyrics.modelDownloading', { percent: timingStatus.totalBytes !== undefined && timingStatus.totalBytes > 0
+                              ? Math.floor(100 * (timingStatus.completedBytes ?? 0) / timingStatus.totalBytes) : 0 })}
+                          </div>
+                        ) : needsTiming && timingStatus !== null && (timingStatus.available !== true || (timingStatus.phase !== 'ready' && timingStatus.phase !== 'standby')) ? (
+                          <div className={css.lyricTimingRow} data-lyric-status="">{tt('music.lyrics.modelNotReady')}</div>
+                        ) : null}
                       </div>
                     ) : null}
                     {shown === 'score' && selected.scoreAbc !== undefined ? (

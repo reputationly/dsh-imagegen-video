@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { MusicAudioAsset, MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicVideoTarget } from './protocol.ts'
+import type { MusicAudioAsset, MusicGenerateRequest, MusicHistoryEntry, MusicLyricTiming, MusicPlay, MusicVideoTarget } from './protocol.ts'
 import { MUSIC_API } from './protocol.ts'
 import { imageDataRoot } from './image-storage-path.ts'
 
@@ -267,4 +267,16 @@ export async function removePendingMusicTask(localTaskId: string): Promise<void>
 /** Test hook: clear the in-memory remote-id map without touching user history. */
 export function resetMusicInflightForTests(): void {
   inflightRemote.clear()
+}
+
+/** Patch one entry's lyric timing; returns the updated entries or undefined when missing. */
+export async function updateMusicLyricTiming(id: string, timing: MusicLyricTiming): Promise<MusicHistoryEntry[] | undefined> {
+  return mutate(async () => {
+    const entries = await readIndex()
+    const index = entries.findIndex(entry => entry.id === id)
+    if (index === -1) return undefined
+    entries[index] = { ...entries[index], lyricTiming: timing }
+    await writeIndex(entries)
+    return entries
+  })
 }

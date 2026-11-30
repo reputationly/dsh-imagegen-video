@@ -349,12 +349,6 @@ try {
           const interaction = { failures: [] }
           const snap = async expression => page.evaluate(expression)
           try {
-            // --- negative control: lyrics are static text, never karaoke.
-            const karaokeLeftovers = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"], [class*="lyricLineActive"]').length`)
-            if (karaokeLeftovers !== 0) {
-              interaction.failures.push('NEGATIVE CONTROL: ' + karaokeLeftovers + ' karaoke elements (seek buttons/active highlight) still render — the removed sync survived')
-            }
-
             // --- seek bar click still seeks the song.
             await snap(`(() => {
               const slider = document.querySelector('[data-music-player] [role="slider"]')
@@ -392,11 +386,37 @@ try {
             if (!heading.includes('半夜便利店')) interaction.failures.push('selecting the second history entry did not switch the stage title (got "' + heading + '")')
             const focusBack = await snap(`document.activeElement === document.querySelector('[data-history-open]')`)
             if (!focusBack) interaction.failures.push('focus did not return to the history button after the drawer closed')
+            // --- negative control: an entry without lyricTiming renders static
+            // lyrics — no seek buttons, no active highlight.
+            const staticKaraoke = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"], [data-music-lyrics-scroll] [data-active]').length`)
+            if (staticKaraoke !== 0) {
+              interaction.failures.push('NEGATIVE CONTROL: entry without lyricTiming renders ' + staticKaraoke + ' karaoke elements')
+            }
             // switch back to the rich entry via the drawer, then test Esc close
             await snap(`document.querySelector('[data-history-open]').click()`)
             await new Promise(resolve => setTimeout(resolve, 300))
             await snap(`document.querySelectorAll('[data-history-item]')[0].click()`)
             await new Promise(resolve => setTimeout(resolve, 300))
+            // --- karaoke: the timed entry renders clickable lines, the active
+            // line follows the song clock, clicking a line seeks, and the
+            // highlight scrolls inside the lyrics panel only.
+            const karaokeButtons = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"]').length`)
+            if (karaokeButtons !== 10) interaction.failures.push('timed entry renders ' + karaokeButtons + ' karaoke line buttons, expected 10')
+            // click line 5 (start 6.5s): the song seeks there and the active line follows
+            await snap(`document.querySelector('[data-music-lyrics-scroll] [data-line-index="5"]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const seeked5 = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
+            if (Math.abs(seeked5 - 6.5) > 0.4) interaction.failures.push('clicking line 5 seeked to ' + seeked5 + ', expected ~6.5')
+            const activeAfterSeek = await snap(`document.querySelector('[data-music-lyrics-scroll] [data-active="true"]')?.dataset.lineIndex ?? 'none'`)
+            if (!['5', '6'].includes(activeAfterSeek)) interaction.failures.push('active line after seeking to 6.5s is ' + activeAfterSeek + ', expected 5 or 6')
+            const pageScrolled = await snap(`window.scrollY`)
+            if (pageScrolled !== 0) interaction.failures.push('karaoke auto-scroll moved the page (scrollY ' + pageScrolled + ')')
+            // click line 2 (start 2.9s) seeks the song there
+            await snap(`document.querySelector('[data-music-lyrics-scroll] [data-line-index="2"]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const seeked = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
+            if (Math.abs(seeked - 2.9) > 0.4) interaction.failures.push('clicking line 2 seeked to ' + seeked + ', expected ~2.9')
+
             await snap(`document.querySelector('[data-history-open]').click()`)
             await new Promise(resolve => setTimeout(resolve, 300))
             await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
@@ -459,7 +479,7 @@ try {
             }
 
             // --- score playback: the synth clock drives the cursor, and the song pauses.
-            await snap(`document.querySelector('[data-music-player] button').click()`)  // ensure the song is playing
+            await snap(`(() => { const audio = document.querySelector('[data-music-workspace] audio'); audio.currentTime = 0; return audio.play() })()`)  // deterministically playing, whatever state the battery left
             await new Promise(resolve => setTimeout(resolve, 400))
             const songPlayingBefore = await snap(`!document.querySelector('[data-music-workspace] audio').paused`)
             if (!songPlayingBefore) interaction.failures.push('setup: the song was not playing before score playback')

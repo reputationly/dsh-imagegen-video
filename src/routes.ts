@@ -22,7 +22,8 @@ import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
 import { appendHistory, clearHistory, listHistory, readHistoryImage, removeHistory } from './history-store.ts'
 import { clearVideoHistory, drainVideoPosters, listVideoHistory, readVideoFile, removeVideoHistory } from './video-store.ts'
-import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory } from './music-store.ts'
+import { clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory, updateMusicLyricTiming } from './music-store.ts'
+import { alignLyrics } from './music-lyric-align.ts'
 import { routeMusic, validateMusicIntent } from './music-model-catalog.ts'
 import { aspectRatioOf, bgmDurationPlan, ClipBgmError, createClipBgmMixer, measuredTarget, planVideoBgm, type ClipBgmMixer } from './clip-bgm.ts'
 import { publishVideoBytes } from './clip-compose.ts'
@@ -249,6 +250,15 @@ export interface ImageGenRoutesDeps {
     clear: () => Promise<VideoHistoryEntry[]>
     readFile: (file: string) => Promise<{ path: string; size: number; mime: string } | undefined>
   }
+  /**
+   * Optional local speech recognition for lyric alignment, structurally typed:
+   * the experimental speech service is never a compile-time dependency here.
+   */
+  speech?: () => {
+    listProviders: () => readonly { id: string; preparation?: { phase: string; completedBytes?: number; totalBytes?: number } }[]
+    transcribe: (spec: unknown, signal: AbortSignal) => Promise<{ text: string; segments?: readonly { start: number; end: number; text: string; tokens: readonly { t: number; token: string }[] }[] }>
+    resolve: (request: { audio: Uint8Array; language: string; timestamps: boolean }) => unknown
+  } | undefined
   /** Overrideable music history backend, primarily for host integration tests. */
   music?: {
     list: () => Promise<MusicHistoryEntry[]>
@@ -3237,6 +3247,85 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
         if (!guard(req, res, 'POST')) return
         try { writeJson(res, 200, { ok: true, entries: await music.clear() }) }
         catch (error) { writeJson(res, 200, { ok: false, code: 'music-history-failed', message: messageOf(error) }) }
+      },
+    },
+    // ------------------------------------------------------- lyric timing
+    {
+      kind: 'exact', path: MUSIC_API.lyricsTimingStatus,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const speech = deps.speech?.()
+        if (speech === undefined) { writeJson(res, 200, { ok: true, available: false }); return }
+        const provider = speech.listProviders()[0]
+        if (provider === undefined) { writeJson(res, 200, { ok: true, available: false }); return }
+        writeJson(res, 200, { ok: true, available: true, providerId: provider.id,
+          phase: provider.preparation?.phase ?? 'unprepared',
+          completedBytes: provider.preparation?.completedBytes, totalBytes: provider.preparation?.totalBytes })
+      },
+    },
+    {
+      kind: 'exact', path: MUSIC_API.lyricsTiming,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = await readJsonBody(req)
+        const entryId = typeof body?.entryId === 'string' ? body.entryId : ''
+        if (entryId === '') { writeJson(res, 200, { ok: false, code: 'bad-request', message: 'entryId is required' }); return }
+        const entries = await music.list()
+        const entry = entries.find(row => row.id === entryId)
+        if (entry === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'entry not found' }); return }
+        // Offset-only save: the manual 提前/延后 shift, no re-alignment.
+        if (typeof body?.offsetSeconds === 'number' && !Array.isArray(body?.chunks)) {
+          const existing = entry.lyricTiming
+          if (existing === undefined) { writeJson(res, 200, { ok: false, code: 'not-found', message: 'entry has no lyric timing' }); return }
+          const updated = await updateMusicLyricTiming(entryId, { ...existing, offsetSeconds: body.offsetSeconds })
+          writeJson(res, 200, { ok: true, entries: updated, lyricTiming: { ...existing, offsetSeconds: body.offsetSeconds } })
+          return
+        }
+        const speech = deps.speech?.()
+        if (speech === undefined) { writeJson(res, 200, { ok: false, code: 'speech-unavailable', message: '本地语音识别不可用' }); return }
+        const provider = speech.listProviders()[0]
+        if (provider === undefined) { writeJson(res, 200, { ok: false, code: 'speech-unavailable', message: '本地语音识别不可用' }); return }
+        if (entry.lyrics === undefined || entry.lyrics.trim() === '') {
+          writeJson(res, 200, { ok: false, code: 'no-lyrics', message: '该作品没有歌词' })
+          return
+        }
+        const chunks = Array.isArray(body?.chunks) ? body.chunks as { offsetSeconds?: unknown; wavBase64?: unknown }[] : []
+        if (chunks.length === 0 || chunks.some(chunk => typeof chunk.offsetSeconds !== 'number' || typeof chunk.wavBase64 !== 'string' || chunk.wavBase64 === '')) {
+          writeJson(res, 200, { ok: false, code: 'bad-request', message: 'chunks with offsetSeconds and wavBase64 are required' })
+          return
+        }
+        const cjk = (entry.lyrics.match(/[\u4e00-\u9fff]/g) ?? []).length
+        const latin = (entry.lyrics.match(/[A-Za-z]/g) ?? []).length
+        const language = cjk >= latin ? 'zh' : 'auto'
+        try {
+          const segments: { start: number; end: number; text: string; tokens: { t: number; token: string }[] }[] = []
+          // Chunks overlap by two seconds: drop the repeated half of each overlap
+          // so duplicated phrases cannot double-match the same written characters.
+          let cutoff = 0
+          for (const [chunkIndex, chunk] of chunks.entries()) {
+            const wav = Buffer.from(chunk.wavBase64 as string, 'base64')
+            const spec = speech.resolve({ audio: wav, language, timestamps: true })
+            const transcript = await speech.transcribe(spec, req.signal ?? new AbortController().signal)
+            const offset = chunk.offsetSeconds as number
+            // 16 kHz mono s16le: the WAV body past its 44-byte header measures the chunk.
+            // Overlaps split at their midpoint: earlier chunks end there, later ones start there.
+            const end = offset + Math.max(0, (wav.byteLength - 44) / 32000)
+            const ceiling = end - 1
+            const isLast = chunkIndex === chunks.length - 1
+            for (const segment of transcript.segments ?? []) {
+              const tokens = segment.tokens.map(token => ({ t: token.t + offset, token: token.token }))
+                .filter(token => token.t >= cutoff && (isLast || token.t < ceiling))
+              if (tokens.length === 0) continue
+              segments.push({ start: segment.start + offset, end: segment.end + offset, text: segment.text, tokens })
+            }
+            cutoff = ceiling
+          }
+          const alignment = alignLyrics(entry.lyrics, segments)
+          const timing = { source: 'asr' as const, providerId: provider.id, createdAt: Date.now(),
+            matchedRatio: alignment.matchedRatio, offsetSeconds: 0, lines: alignment.lines.map(line => ({ ...line })) }
+          const updated = await updateMusicLyricTiming(entryId, timing)
+          writeJson(res, 200, { ok: true, entries: updated, lyricTiming: timing })
+        } catch (error) { writeJson(res, 200, { ok: false, code: 'transcribe-failed', message: messageOf(error) }) }
       },
     },
     // -------------------------------------------------- score → new clip

@@ -105,6 +105,14 @@ const songEntry: MusicHistoryEntry = {
   audios: [audio],
   scoreAbc: PREVIEW_ABC,
   upstreamTaskId: 'preview-upstream-1',
+  lyricTiming: {
+    source: 'asr',
+    providerId: 'sensevoice-local',
+    createdAt: Date.now() - 1000 * 60 * 10,
+    matchedRatio: 0.76,
+    offsetSeconds: 0,
+    lines: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(index => ({ index, start: 0.5 + index * 1.2, matched: true })),
+  },
 }
 
 const bgmEntry: MusicHistoryEntry = {
@@ -138,6 +146,7 @@ const secondEntry: MusicHistoryEntry = {
   title: '半夜便利店的灯',
   createdAt: Date.now() - 1000 * 60 * 95,
   scoreAbc: undefined,
+  lyricTiming: undefined,
 }
 const musicHistory: MusicHistoryEntry[] = overrideEntries ?? (variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry, secondEntry])
 const musicTasks: MusicTask[] = variant === 'bgm' ? [runningTask] : []
@@ -152,6 +161,9 @@ const api = {
   musicHistoryRemove: async () => musicHistory,
   musicHistoryClear: async () => [],
   musicMixVideo: async () => { throw new Error('preview does not mix') },
+  musicLyricsTimingStatus: async () => ({ available: false }),
+  musicLyricsTiming: async () => musicHistory,
+  musicLyricsTimingOffset: async () => musicHistory,
 } as unknown as ImageGenApi
 
 const host = document.querySelector('[data-music-layout-host]')
