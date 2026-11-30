@@ -31,3 +31,5 @@ node_modules/
 # mrdayone 的任务运行器配置（launch.json 指向 /var/folders 下的临时 scratch 目录）。
 # 本机工具状态，与仓库无关，从不随仓库分发。
 /.mrdayone/
+# `scripts/verify-music-layout.mjs` 的产物：预览包与各视口截图
+/.music-layout-preview/

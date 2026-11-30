@@ -1,0 +1,118 @@
+/**
+ * Layout-acceptance entry for the music workbench result view.
+ *
+ * Renders the REAL `MusicPanel` with a stubbed host, inside the same wrapper
+ * the shell gives it (`data-workspace='music'` on a flex parent), so real
+ * Chromium can measure the geometry `scripts/verify-music-layout.mjs` asserts.
+ *
+ * Fixtures are chosen with `?case=`:
+ *  - `selected` (default): one scored song selected in the now-playing column
+ *    — the view from the user's bug report.
+ *  - `bgm`: a video-scored entry (mix block) plus a running task card.
+ */
+
+import { createRoot } from 'react-dom/client'
+import type { ImageGenApi } from '../src/client/api.ts'
+import { MusicPanel } from '../src/client/MusicPanel.tsx'
+import type { MusicHistoryEntry, MusicTask } from '../src/protocol.ts'
+
+/** A tiny valid WAV, so the preview's audio controls render a real duration. */
+function previewWavDataUri(seconds = 1): string {
+  const sampleRate = 8000
+  const samples = Math.max(1, Math.floor(sampleRate * seconds))
+  const bytes = new Uint8Array(44 + samples * 2)
+  const view = new DataView(bytes.buffer)
+  const text = (offset: number, value: string): void => {
+    for (let index = 0; index < value.length; index++) bytes[offset + index] = value.charCodeAt(index)
+  }
+  text(0, 'RIFF')
+  view.setUint32(4, 36 + samples * 2, true)
+  text(8, 'WAVE')
+  text(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  text(36, 'data')
+  view.setUint32(40, samples * 2, true)
+  for (let index = 0; index < samples; index++) {
+    view.setInt16(44 + index * 2, Math.round(Math.sin(index / sampleRate * Math.PI * 2 * 440) * 600), true)
+  }
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += 1024) {
+    binary += String.fromCharCode(...bytes.slice(offset, offset + 1024))
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`
+}
+
+const audio = { url: previewWavDataUri(1.2), mime: 'audio/wav', bytes: 19_244, duration: 53.8 }
+
+const songEntry: MusicHistoryEntry = {
+  id: 'preview-music-entry-1',
+  createdAt: Date.now() - 1000 * 60 * 12,
+  title: '周五晚霞',
+  play: 'song',
+  tier: 'standard',
+  prompt: '周五下班路上看到晚霞的中文轻流行，温柔但松弛',
+  lyrics: '[Verse]\n晚霞落在回家的路口\n风把一周的疲惫吹瘦\n[Chorus]\n我们慢慢走 不急着回头\n把今天唱成温柔',
+  durationSeconds: 54,
+  seed: 20250308,
+  channel: '默认渠道',
+  model: 'music2',
+  priceCny: 0.12,
+  audios: [audio],
+  scoreAbc: 'X:1\nT:周五晚霞\nM:4/4\nL:1/8\nK:C\nC D E F|G2 G2 A2 G2|',
+  upstreamTaskId: 'preview-upstream-1',
+}
+
+const bgmEntry: MusicHistoryEntry = {
+  ...songEntry,
+  id: 'preview-music-entry-bgm',
+  title: '预告片配乐',
+  play: 'video-bgm',
+  scoreAbc: undefined,
+  lyrics: undefined,
+  targetVideo: { url: 'data:video/mp4;base64,', mime: 'video/mp4', duration: 12.4, title: 'clip.mp4' },
+  mixVideo: { url: 'data:video/mp4;base64,', mime: 'video/mp4', duration: 12.4 },
+}
+
+const runningTask: MusicTask = {
+  id: 'preview-music-task-1',
+  request: { play: 'song', prompt: '雨夜霓虹的粤语流行，带一点怀旧', tier: 'standard' },
+  status: 'running',
+  createdAt: Date.now() - 1000 * 34,
+  startedAt: Date.now() - 1000 * 30,
+  stage: 'rendering',
+  upstreamTaskId: 'preview-upstream-task',
+}
+
+const variant = new URLSearchParams(window.location.search).get('case') ?? 'selected'
+const musicHistory: MusicHistoryEntry[] = variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry]
+const musicTasks: MusicTask[] = variant === 'bgm' ? [runningTask] : []
+
+const api = {
+  musicTaskSubmit: async () => { throw new Error('preview does not submit') },
+  musicTaskList: async () => musicTasks,
+  musicTaskCancel: async () => {},
+  musicTaskRetry: async () => { throw new Error('preview does not retry') },
+  musicWriteLyrics: async () => '[Verse]\npreview',
+  musicHistoryList: async () => musicHistory,
+  musicHistoryRemove: async () => musicHistory,
+  musicHistoryClear: async () => [],
+  musicMixVideo: async () => { throw new Error('preview does not mix') },
+} as unknown as ImageGenApi
+
+const host = document.querySelector('[data-music-layout-host]')
+if (host === null) throw new Error('preview page did not provide the host container')
+createRoot(host).render(
+  <MusicPanel
+    api={api}
+    active
+    onAddToCanvas={() => {}}
+    onVideoTargetHandled={() => {}}
+    onVideoProduced={() => {}}
+  />,
+)

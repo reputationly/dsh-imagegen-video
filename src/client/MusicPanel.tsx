@@ -792,6 +792,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(selected.audios[0]?.url, selected.title) }}>{tt('music.download')}</button> : null}
                   {selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(selected) }}>{tt('music.cover.useEntry')}</button> : null}
                   {selected.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button> : null}
+                  {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(selected.id) }}>{tt('music.canvas.add')}</button> : null}
                 </div>
               </div>
               {selectedVersion === undefined ? null : (
@@ -842,11 +843,6 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   )}
                 </div>
               )}
-              <div className={css.historyActions}>
-                {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? (
-                  <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(selected.id) }}>{tt('music.canvas.add')}</button>
-                ) : null}
-              </div>
               {selected.lyrics === undefined ? null : (
                 <details className={css.detailCard} open>
                   <summary>{tt('music.lyrics.detail')}</summary>
