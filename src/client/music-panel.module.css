@@ -429,13 +429,13 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   top: 50%;
   transform: translateY(-50%);
   height: 5px;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--dsw-alias-border-l2);
 }
 .playerFill {
   position: relative;
   height: 5px;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--dsw-alias-brand-primary);
   pointer-events: none;
 }
