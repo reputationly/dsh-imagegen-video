@@ -407,7 +407,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   align-items: center;
   justify-content: center;
   background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-button-primary-label);
+  color: var(--dsw-alias-label-primary-inverted);
   cursor: pointer;
 }
 .playerCompact .playButton { width: 28px; height: 28px; }
