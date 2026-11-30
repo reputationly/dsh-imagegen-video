@@ -166,21 +166,36 @@ const MEASURE = `(() => {
     }
   }
 
-  // The player must be fully inside the hero card.
+  // The player must be fully inside the hero card. The <audio> element itself
+  // is hidden by design (the workbench draws its own controls); what must be
+  // visible is the player bar: round play button, slider, time.
   const audio = workspace.querySelector('audio')
   const hero = byClass('hero')
+  const playerBar = workspace.querySelector('[data-music-player]')
   if (hero === null) {
     failures.push('no hero card found')
-  } else if (audio === null) {
-    failures.push('no audio player rendered for a selected entry that has audio')
+  } else if (playerBar === null) {
+    failures.push('no player bar rendered for a selected entry that has audio')
   } else {
     const heroBox = rect(hero)
-    const audioBox = rect(audio)
-    if (audioBox.height === 0) failures.push('audio player has zero height')
-    if (!inside(audioBox, heroBox)) {
-      failures.push('audio player escapes the hero card: audio '
-        + JSON.stringify(audioBox) + ' hero ' + JSON.stringify(heroBox))
+    const barBox = rect(playerBar)
+    if (barBox.height === 0) failures.push('player bar has zero height')
+    if (!inside(barBox, heroBox)) {
+      failures.push('player bar escapes the hero card: player '
+        + JSON.stringify(barBox) + ' hero ' + JSON.stringify(heroBox))
     }
+    const slider = playerBar.querySelector('[role="slider"]')
+    if (slider === null) {
+      failures.push('player bar has no seek slider')
+    } else {
+      const sliderBox = rect(slider)
+      if (sliderBox.width < 60) failures.push('seek slider is only ' + Math.round(sliderBox.width) + 'px wide')
+      if (!inside(sliderBox, heroBox)) failures.push('seek slider escapes the hero card')
+    }
+    const playButton = playerBar.querySelector('button')
+    if (playButton === null) failures.push('player bar has no play button')
+    else if (!inside(rect(playButton), heroBox)) failures.push('play button escapes the hero card')
+    void audio
     // Everything the hero contains must be inside it: shrunk-below-content
     // children painting over the next row is exactly the reported overlap.
     for (const child of hero.querySelectorAll('*')) {
@@ -190,6 +205,24 @@ const MEASURE = `(() => {
         failures.push('hero child escapes the hero card: ' + describe(child))
       }
     }
+  }
+
+  // The score is engraved as notation: an SVG with real note elements.
+  const scoreHost = workspace.querySelector('[data-music-score]')
+  if (typeof EXPECT_RICH !== 'undefined' && EXPECT_RICH && scoreHost === null) {
+    failures.push('no score panel rendered for an entry that has scoreAbc')
+  } else if (scoreHost !== null) {
+    const notes = scoreHost.querySelectorAll('svg [class*="abcjs-note"], svg [class*="note"]').length
+    if (scoreHost.querySelector('svg') === null) failures.push('score panel has no engraved SVG')
+    else if (notes === 0) failures.push('engraved score has no note elements')
+  }
+
+  // The lyrics panel scrolls inside its own container.
+  const lyricsScroll = workspace.querySelector('[data-music-lyrics-scroll]')
+  if (typeof EXPECT_RICH !== 'undefined' && EXPECT_RICH && lyricsScroll === null) {
+    failures.push('no lyrics panel rendered for an entry that has lyrics')
+  } else if (lyricsScroll !== null && !/auto|scroll/.test(getComputedStyle(lyricsScroll).overflowY)) {
+    failures.push('lyrics panel is not its own scroll container')
   }
 
   // No two hero action buttons may overlap.
@@ -257,7 +290,7 @@ const VIEWPORTS = [
 const launched = await launchChrome({
   chrome: CHROME,
   name: 'dsh-music-layout',
-  args: ['--window-size=1400,900', '--hide-scrollbars'],
+  args: ['--window-size=1400,900', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required'],
 })
 
 let failed = 0
@@ -287,7 +320,7 @@ try {
         await waitFor('document.fonts.status === "loaded"', 'fonts')
         await new Promise(resolve => setTimeout(resolve, 300))
 
-        const result = await page.evaluate(MEASURE)
+        const result = await page.evaluate(`var EXPECT_RICH = ${fixture.name === 'selected'};\n` + MEASURE)
         const shot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
         const file = join(OUT_DIR, `${fixture.name}-${viewport.name}.png`)
         if (typeof shot.result?.data === 'string') writeFileSync(file, Buffer.from(shot.result.data, 'base64'))
@@ -303,6 +336,87 @@ try {
           report.push(`PASS ${label}`)
         }
         report.push(`  shot: ${file}`)
+
+        // The playback interaction case, once, at the user's own viewport:
+        // play advances the clock, the karaoke highlight follows, the lyrics
+        // panel scrolls inside itself while the page never moves, the bar
+        // seeks, and the score marks the sounding notes.
+        if (fixture.name === 'selected' && viewport.name === '860x450') {
+          const interaction = { failures: [] }
+          const snap = async expression => page.evaluate(expression)
+          try {
+            // Seeking the bar first is the honest ordering: it needs no
+            // playback state, and the jump it makes is what later assertions
+            // compare against.
+            await snap(`(() => {
+              const slider = document.querySelector('[data-music-player] [role="slider"]')
+              const box = slider.getBoundingClientRect()
+              const x = box.left + box.width * 0.6
+              const y = box.top + box.height / 2
+              for (const type of ['pointerdown']) {
+                slider.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true, button: 0, buttons: 1, pointerId: 7 }))
+              }
+              return true
+            })()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const jumped = await snap(`(document.querySelector('[data-music-workspace] audio') ?? { currentTime: -1 }).currentTime`)
+            if (jumped < 4) interaction.failures.push('clicking the progress bar at 60% did not seek (currentTime ' + jumped + ')')
+
+            await snap(`document.querySelector('[data-music-player] button').click()`)
+            // Headless audio starts late (fake output device warmup), so the
+            // advance is measured over a window AFTER playback is underway.
+            await new Promise(resolve => setTimeout(resolve, 1500))
+            const t0 = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
+            await new Promise(resolve => setTimeout(resolve, 1500))
+            const t1 = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
+            if (t1 - t0 < 0.8) interaction.failures.push('play clicked but the clock barely moved: ' + t0 + ' -> ' + t1)
+
+            // The karaoke line lights up, the panel scrolls inside itself,
+            // and the page does not move.
+            await new Promise(resolve => setTimeout(resolve, 1500))
+            const lit = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] [class*="lyricLineActive"]').length`)
+            if (lit === 0) interaction.failures.push('no lyric line is highlighted during playback')
+            const scrolled = await snap(`document.querySelector('[data-music-lyrics-scroll]').scrollTop`)
+            const pageY = await snap('window.scrollY')
+            if (scrolled <= 0) interaction.failures.push('the lyrics panel never scrolled inside itself (scrollTop ' + scrolled + ')')
+            if (pageY !== 0) interaction.failures.push('the PAGE scrolled while the lyrics chased the song (scrollY ' + pageY + ')')
+            const columnY = await snap(`document.querySelector('[class*="_nowPlaying"]')?.scrollTop ?? 0`)
+            if (columnY > 1) interaction.failures.push('the now-playing column scrolled while chasing the song (scrollTop ' + columnY + ')')
+
+            const sounding = await snap(`document.querySelectorAll('[data-music-score] .score-sounding').length`)
+            if (sounding === 0) interaction.failures.push('the score marks no sounding notes during playback')
+
+            // Clicking a lyric line seeks the audio to it. The first line is
+            // the robust choice: playback is well past it by now, so the seek
+            // is a long rewind no rounding can hide.
+            const beforeClick = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
+            await snap(`(() => {
+              const lines = document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"]')
+              lines[0].click()
+              return true
+            })()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const afterClick = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
+            if (beforeClick - afterClick < 1) {
+              interaction.failures.push('clicking the first lyric line did not rewind the playhead (' + beforeClick + ' -> ' + afterClick + ')')
+            }
+
+            const midShot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+            if (typeof midShot.result?.data === 'string') {
+              writeFileSync(join(OUT_DIR, 'selected-860x450-playing.png'), Buffer.from(midShot.result.data, 'base64'))
+            }
+          } catch (cause) {
+            interaction.failures.push('interaction case threw: ' + String(cause?.message ?? cause))
+          }
+          checked += 1
+          if (interaction.failures.length > 0) {
+            failed += 1
+            report.push('FAIL interaction @ 860x450')
+            for (const failure of interaction.failures) report.push(`  - ${failure}`)
+          } else {
+            report.push('PASS interaction @ 860x450')
+          }
+        }
       } finally {
         try { page.close() } catch {}
       }

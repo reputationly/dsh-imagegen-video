@@ -96,6 +96,11 @@ jsdomWindow.ResizeObserver = class {
 }
 jsdomWindow.DOMMatrixReadOnly = class { constructor () { this.m11 = 1; this.m22 = 1; this.m41 = 0; this.m42 = 0; this.a = 1; this.d = 1; this.e = 0; this.f = 0 } }
 jsdomWindow.DOMMatrix = jsdomWindow.DOMMatrixReadOnly
+// jsdom does not implement media playback; the music player's transport calls
+// would otherwise report "Not implemented" as uncaught errors. Playback itself
+// is verified in the real-Chromium layout harness.
+jsdomWindow.HTMLMediaElement.prototype.play = function play () { return Promise.resolve() }
+jsdomWindow.HTMLMediaElement.prototype.pause = function pause () {}
 jsdomWindow.Element.prototype.setPointerCapture = function setPointerCapture () {}
 jsdomWindow.Element.prototype.releasePointerCapture = function releasePointerCapture () {}
 jsdomWindow.Element.prototype.hasPointerCapture = function hasPointerCapture () { return true }
