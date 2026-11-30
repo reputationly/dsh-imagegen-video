@@ -167,6 +167,10 @@ const videoHistoryEntries = [{
   videos: [{ url: '/api/dsh-imagegen/video/file/clip-one-0.mp4', mime: 'video/mp4', duration: 5 }],
 }]
 
+/** Music tasks the host reports. Mutable: the music checks seed one failed
+ *  task whose fallback offer must stay free of price wording. */
+const musicTasks = []
+
 /** The canvas the host serves. Mutable: a check may empty it or add clips. */
 const canvasDocument = {
   version: 2,
@@ -259,6 +263,9 @@ const fetchStub = async (input, init) => {
   if (path.endsWith('/prompt-enhance')) {
     return json({ ok: true, prompt: JSON.stringify({ title: '促销标题', body: '促销正文', tags: ['好物'] }) })
   }
+  if (path.endsWith('/music/tasks/list')) return json({ ok: true, tasks: musicTasks })
+  if (path.endsWith('/music/history/list')) return json({ ok: true, entries: [] })
+  if (path.endsWith('/music/tasks/submit')) return json({ ok: true, task: { id: 'music-smoke-task', request: {}, status: 'queued', createdAt: 1 } })
   // Anything else: an empty, valid envelope. Listed explicitly so an unexpected
   // route shows up in `requestPaths` instead of crashing the run.
   return json({ ok: true, entries: [], tasks: [], projects: [], models: [], cases: [], favorites: [] })
@@ -763,6 +770,102 @@ await check('P13 the inspiration wall is not drawn over a clip that is playing',
     true,
     'the inspiration wall yields to a clip that is on the board',
   )
+})
+
+await check('P14 the music workbench never renders prices or cost wording', async () => {
+  musicTasks.length = 0
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  const workspace = () => view.querySelector('[data-music-workspace]')
+  const costPattern = /¥|价格|免费|付费|\$\d|USD|CNY/
+  const click = (button) => { button.dispatchEvent(new jsdomWindow.MouseEvent('click', { bubbles: true, cancelable: true })) }
+  const modeButtons = () => [...workspace().querySelectorAll('nav button')]
+
+  // Every play mode, with both tier cards and both cover-mode cards exercised.
+  for (const mode of ['写歌', '配乐', '改编', '改谱']) {
+    const modeButton = modeButtons().find(button => (button.textContent ?? '').includes(mode))
+    assert.ok(modeButton !== undefined, `the music rail offers 「${mode}」`)
+    click(modeButton)
+    await tick(80)
+    assert.equal(costPattern.test(workspace().textContent ?? ''), false, `「${mode}」 renders no price or cost wording`)
+    assert.equal((workspace().textContent ?? '').includes('预计'), false, `「${mode}」 renders no price estimate wording`)
+  }
+  // Back in song mode both tiers render without a price span.
+  click(modeButtons().find(button => (button.textContent ?? '').includes('写歌')))
+  await tick(80)
+  const tierCards = [...workspace().querySelectorAll('[class*="tierCard"]')]
+  assert.ok(tierCards.length >= 2, 'the song form keeps both tier cards')
+  for (const card of tierCards) {
+    click(card)
+    await tick(60)
+    assert.equal(costPattern.test(workspace().textContent ?? ''), false, 'tier switch renders no price')
+  }
+  // Cover mode: both cover-mode cards.
+  click(modeButtons().find(button => (button.textContent ?? '').includes('改编')))
+  await tick(80)
+  const coverCards = [...workspace().querySelectorAll('[class*="tierCard"]')]
+  assert.ok(coverCards.length >= 2, 'the cover form keeps both mode cards')
+  for (const card of coverCards) {
+    click(card)
+    await tick(60)
+    assert.equal(costPattern.test(workspace().textContent ?? ''), false, 'cover-mode switch renders no price')
+  }
+
+  // The submit button carries no price in any mode.
+  click(modeButtons().find(button => (button.textContent ?? '').includes('写歌')))
+  await tick(80)
+  const submitText = workspace().querySelector('footer button')?.textContent ?? ''
+  assert.equal(submitText.trim(), '生成歌曲', `the submit label is plain (got "${submitText.trim()}")`)
+
+  // Master-tier submit must not ask for a price confirmation any more.
+  click(tierCards[0])
+  await tick(60)
+  const setTextarea = Object.getOwnPropertyDescriptor(jsdomWindow.HTMLTextAreaElement.prototype, 'value').set
+  const promptArea = workspace().querySelector('#music-prompt')
+  setTextarea.call(promptArea, 'smoke 测试歌曲')
+  promptArea.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+  const lyricsArea = workspace().querySelector('#music-lyrics')
+  setTextarea.call(lyricsArea, '[Verse]\n烟雾测试歌词')
+  lyricsArea.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+  await tick(60)
+  const masterCard = [...workspace().querySelectorAll('[class*="tierCard"]')].find(card => (card.textContent ?? '').includes('成曲'))
+  assert.ok(masterCard !== undefined, 'the master tier card is rendered')
+  click(masterCard)
+  await tick(60)
+  const confirmsBefore = confirmationMessages.length
+  const submitButton = workspace().querySelector('footer button')
+  submitButton.dispatchEvent(new jsdomWindow.MouseEvent('click', { bubbles: true, cancelable: true }))
+  await tick(120)
+  assert.equal(confirmationMessages.length, confirmsBefore, 'master submit no longer opens a price confirmation')
+  assert.ok(await waitUntil(() => requestPaths.some(path => path.endsWith('/music/tasks/submit'))), 'the master submit reaches the host directly')
+
+  // A failed task offers the backup route with no price in label or confirm.
+  musicTasks.push({
+    id: 'music-failed-smoke',
+    request: { play: 'song', tier: 'standard', prompt: '失败的烟雾测试', priceCny: 0.12 },
+    status: 'failed',
+    createdAt: 1,
+    startedAt: 1,
+    finishedAt: 2,
+    error: 'smoke failure',
+  })
+  await openWorkspace('普通生图')
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  const alternateButton = await waitUntil(() => [...workspace().querySelectorAll('button')].find(button => (button.textContent ?? '').includes('备用方案')) !== undefined, 4000)
+    ? [...workspace().querySelectorAll('button')].find(button => (button.textContent ?? '').includes('备用方案'))
+    : undefined
+  assert.ok(alternateButton !== undefined, 'the failed task offers the backup route')
+  assert.equal(costPattern.test(alternateButton.textContent ?? ''), false, 'the backup button carries no price')
+  assert.equal((alternateButton.textContent ?? '').trim(), '备用方案', 'the backup button label is plain')
+  const alternateConfirmsBefore = confirmationMessages.length
+  click(alternateButton)
+  await tick(80)
+  assert.equal(confirmationMessages.length, alternateConfirmsBefore + 1, 'the backup route still warns before submitting')
+  const alternateMessage = confirmationMessages.at(-1) ?? ''
+  assert.equal(/¥|价格|\d+(\.\d+)?\s*元|price/i.test(alternateMessage), false, `the backup warning carries no price (got "${alternateMessage}")`)
+  assert.ok(alternateMessage.includes('精确时长'), 'the backup warning still names the controls that can be lost')
+  musicTasks.length = 0
 })
 
 /* ---------------------------------------------------------------- teardown */

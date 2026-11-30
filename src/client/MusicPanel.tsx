@@ -1,16 +1,16 @@
 /**
  * Music workbench: the first music play mode (写歌).
  *
- * The panel deliberately exposes intent and cost, never a model picker. The
- * host routing layer chooses the engine from tier + precision controls; the UI
- * only explains the price and capability consequences of that route.
+ * The panel deliberately exposes intent and capability, never a model picker.
+ * The host routing layer chooses the engine from tier + precision controls; the
+ * UI never shows prices, only what each route can do.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
 import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier } from '../protocol.ts'
-import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, formatPriceCny, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
+import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 
 const POLL_INTERVAL_MS = 5_000
@@ -65,11 +65,11 @@ function promptPlaceholder(play: MusicPlay): string {
   return tt('music.prompt.placeholder')
 }
 
-function submitLabel(play: MusicPlay, price: string): string {
-  if (play === 'instrumental') return tt('music.submit.instrumental', { price })
-  if (play === 'cover') return tt('music.submit.cover', { price })
-  if (play === 'score') return tt('music.submit.score', { price })
-  return tt('music.submit', { price })
+function submitLabel(play: MusicPlay): string {
+  if (play === 'instrumental') return tt('music.submit.instrumental')
+  if (play === 'cover') return tt('music.submit.cover')
+  if (play === 'score') return tt('music.submit.score')
+  return tt('music.submit')
 }
 
 
@@ -157,7 +157,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     }
   }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc])
   const route = useMemo(() => routeMusic(draft), [draft])
-  const standardPrice = useMemo(() => formatPriceCny(routeMusic({ ...draft, tier: 'standard' }).priceCny), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
   const refreshHistory = useCallback(async (selectEntryId?: string): Promise<void> => {
@@ -345,7 +344,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       await writeLyrics(true)
       return
     }
-    if (play === 'song' && tier === 'master' && !window.confirm(tt('music.confirm.master', { price: formatPriceCny(route.priceCny) }))) return
     setBusy(true)
     setError(null)
     try {
@@ -465,11 +463,11 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <div className={css.label}>{tt('music.cover.modeLabel')}</div>
                 <div className={css.tierGrid} role="radiogroup" aria-label={tt('music.cover.modeLabel')}>
                   <button type="button" className={css.tierCard} data-active={coverMode === 'fast' ? 'true' : undefined} onClick={() => { setCoverMode('fast') }}>
-                    <span className={css.tierName}><span>{tt('music.cover.fast')}</span><span className={css.tierPrice}>¥0.8</span></span>
+                    <span className={css.tierName}><span>{tt('music.cover.fast')}</span></span>
                     <span className={css.tierHint}>{tt('music.cover.fastHint')}</span>
                   </button>
                   <button type="button" className={css.tierCard} data-active={coverMode === 'scored' ? 'true' : undefined} onClick={() => { setCoverMode('scored') }}>
-                    <span className={css.tierName}><span>{tt('music.cover.scored')}</span><span className={css.tierPrice}>¥0.12</span></span>
+                    <span className={css.tierName}><span>{tt('music.cover.scored')}</span></span>
                     <span className={css.tierHint}>{tt('music.cover.scoredHint')}</span>
                   </button>
                 </div>
@@ -527,11 +525,11 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             <div className={css.label}>{tt('music.tier.label')}</div>
             <div className={css.tierGrid} role="radiogroup" aria-label={tt('music.tier.label')}>
               <button type="button" className={css.tierCard} data-active={tier === 'standard' ? 'true' : undefined} onClick={() => { setTier('standard') }}>
-                <span className={css.tierName}><span>{tt('music.tier.standard')}</span><span className={css.tierPrice}>{standardPrice}</span></span>
+                <span className={css.tierName}><span>{tt('music.tier.standard')}</span></span>
                 <span className={css.tierHint}>{tt('music.tier.standardHint')}</span>
               </button>
               <button type="button" className={css.tierCard} data-active={tier === 'master' ? 'true' : undefined} onClick={() => { setTier('master'); setInstrumental(false) }}>
-                <span className={css.tierName}><span>{tt('music.tier.master')}</span><span className={css.tierPrice}>¥3</span></span>
+                <span className={css.tierName}><span>{tt('music.tier.master')}</span></span>
                 <span className={css.tierHint}>{tt('music.tier.masterHint')}</span>
               </button>
             </div>
@@ -587,7 +585,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
         </div>
         <footer className={css.composerFooter}>
           <button type="button" className={css.submit} disabled={busy || prompt.trim() === ''} onClick={() => { void submit() }}>
-            {busy ? tt('music.submitting') : submitLabel(play, formatPriceCny(route.priceCny))}
+            {busy ? tt('music.submitting') : submitLabel(play)}
           </button>
         </footer>
       </section>
@@ -607,14 +605,14 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
               {liveTask.status === 'failed' ? <div className={`${css.error} ${css.spacedTop}`}>{liveTask.error ?? tt('music.status.failed')}</div> : <div className={css.progressTrack}><div className={css.progressBar} /></div>}
               <div className={css.taskActions}>
                 {liveTask.status === 'queued' || liveTask.status === 'running' ? <button type="button" className={css.smallButton} onClick={() => { void cancelTask(liveTask.id) }}>{tt('music.cancel')}</button> : null}
-                {liveTask.status === 'failed' ? <button type="button" className={css.smallButton} onClick={() => { if ((liveTask.request.tier ?? 'standard') !== 'master' || window.confirm(tt('music.confirm.master', { price: formatPriceCny(liveTask.request.priceCny ?? 3) }))) void retryTask(liveTask.id) }}>{tt('music.retry')}</button> : null}
+                {liveTask.status === 'failed' ? <button type="button" className={css.smallButton} onClick={() => { void retryTask(liveTask.id) }}>{tt('music.retry')}</button> : null}
                 {liveTask.status === 'failed' ? <button type="button" className={css.smallButton} onClick={() => { editTaskParams(liveTask) }}>{tt('music.editParams')}</button> : null}
                 {liveTask.status === 'failed' ? (() => {
                   const alternate = alternateMusicRequest(liveTask.request)
                   if (alternate === undefined) return null
                   return <button type="button" className={css.smallButton} onClick={() => {
-                    if (window.confirm(tt('music.confirm.alternate', { price: formatPriceCny(alternate.priceCny) }))) void retryTask(liveTask.id, true)
-                  }}>{tt('music.retryAlternate', { price: formatPriceCny(alternate.priceCny) })}</button>
+                    if (window.confirm(tt('music.confirm.alternate'))) void retryTask(liveTask.id, true)
+                  }}>{tt('music.retryAlternate')}</button>
                 })() : null}
               </div>
             </div>
@@ -672,7 +670,6 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                   coverStrength: selected.coverStrength,
                   tier: selected.tier,
                   route: selected.model,
-                  priceCny: selected.priceCny,
                   upstreamTaskId: selected.upstreamTaskId,
                 }, null, 2)}</pre>
               </details>
