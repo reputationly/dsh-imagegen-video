@@ -13,6 +13,7 @@ import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSumma
 import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 import { useAudioPlayer, PlayerBar, InlinePlayer } from './music-player.tsx'
+import { onTablistKeyDown, tabIndexFor } from './tablist.ts'
 import { Download, ImagePlus, MoreHorizontal } from 'lucide-react'
 import { LyricsPanel } from './music-lyrics-panel.tsx'
 import { MusicScoreView, type ScoreHandle } from './music-score.tsx'
@@ -992,24 +993,10 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                 tabs.push({ id: 'details', label: tt('music.details') })
                 const shown = tabs.some(tab => tab.id === activeTab) ? activeTab : tabs[0]?.id ?? 'details'
                 const pick = (id: 'lyrics' | 'score' | 'details') => { setActiveTab(id) }
-                const onTabKey = (event: React.KeyboardEvent) => {
-                  const index = tabs.findIndex(tab => tab.id === shown)
-                  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-                    const step = event.key === 'ArrowRight' ? 1 : -1
-                    const next = tabs[(index + step + tabs.length) % tabs.length]
-                    if (next !== undefined) {
-                      pick(next.id)
-                      window.requestAnimationFrame(() => {
-                        document.querySelector<HTMLElement>(`[data-music-tab="${next.id}"]`)?.focus()
-                      })
-                    }
-                    event.preventDefault()
-                  }
-                }
                 return (
                   <div className={css.tabArea}>
-                    <div className={css.tabList} role="tablist" aria-label={tt('music.results')} onKeyDown={onTabKey}>
-                      {tabs.map(tab => (
+                    <div className={css.tabList} role="tablist" aria-label={tt('music.results')}>
+                      {tabs.map((tab, index) => (
                         <button
                           key={tab.id}
                           type="button"
@@ -1018,8 +1005,15 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                           data-music-tab={tab.id}
                           aria-selected={shown === tab.id}
                           aria-controls={`music-tabpanel-${tab.id}`}
-                          tabIndex={shown === tab.id ? 0 : -1}
+                          tabIndex={tabIndexFor(shown === tab.id)}
                           className={shown === tab.id ? `${css.tab} ${css.tabActive}` : css.tab}
+                          onKeyDown={event => {
+                            onTablistKeyDown(event, {
+                              count: tabs.length,
+                              index,
+                              select: next => { const target = tabs[next]; if (target !== undefined) pick(target.id) },
+                            })
+                          }}
                           onClick={() => { pick(tab.id) }}
                         >{tab.label}</button>
                       ))}
