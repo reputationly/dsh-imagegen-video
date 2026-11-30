@@ -353,7 +353,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .drawerScrim {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: var(--z-scrim);
   background: var(--dsw-alias-bg-mask-1);
 }
 .drawer {
@@ -361,7 +361,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 21;
+  z-index: var(--z-popover-raised);
   width: min(360px, 90%);
   min-height: 0;
   background: var(--dsw-alias-bg-module-platform);
@@ -431,7 +431,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 30;
+  z-index: var(--z-anchored-menu);
   min-width: 140px;
   display: flex;
   flex-direction: column;
