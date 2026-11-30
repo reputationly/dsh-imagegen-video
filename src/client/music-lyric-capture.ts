@@ -47,7 +47,7 @@ function base64Of(bytes: Uint8Array): string {
  * @param url - the same URL the player element reads.
  * @returns overlapping chunks with absolute offsets in the song.
  */
-export async function captureLyricChunks(url: string): Promise<{ offsetSeconds: number; wavBase64: string }[]> {
+export async function captureLyricChunks(url: string): Promise<{ offsetSeconds: number; durationSeconds: number; wavBase64: string }[]> {
   const response = await fetch(url)
   const encoded = await response.arrayBuffer()
   const decodeContext = new AudioContext()
@@ -65,12 +65,12 @@ export async function captureLyricChunks(url: string): Promise<{ offsetSeconds: 
   source.start()
   const rendered = await offline.startRendering()
   const mono = rendered.getChannelData(0)
-  const chunks: { offsetSeconds: number; wavBase64: string }[] = []
+  const chunks: { offsetSeconds: number; durationSeconds: number; wavBase64: string }[] = []
   const strideSamples = STRIDE_SECONDS * TARGET_RATE
   const chunkSamples = CHUNK_SECONDS * TARGET_RATE
   for (let offset = 0; offset < mono.length; offset += strideSamples) {
     const slice = mono.slice(offset, Math.min(mono.length, offset + chunkSamples))
-    chunks.push({ offsetSeconds: offset / TARGET_RATE, wavBase64: base64Of(wavBytes(slice)) })
+    chunks.push({ offsetSeconds: offset / TARGET_RATE, durationSeconds: slice.length / TARGET_RATE, wavBase64: base64Of(wavBytes(slice)) })
     if (offset + chunkSamples >= mono.length) break
   }
   return chunks

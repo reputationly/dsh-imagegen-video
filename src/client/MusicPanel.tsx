@@ -349,7 +349,22 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     void (async () => {
       try {
         const chunks = await captureLyricChunks(audio.url)
-        const entries = await api.musicLyricsTiming(entryId, chunks)
+        // Chunks overlap by two seconds; split each overlap at its midpoint so
+        // repeated phrases cannot double-match the same written characters.
+        const merged: { start: number; end: number; text: string; tokens: readonly { t: number; token: string }[] }[] = []
+        let cutoff = 0
+        for (const [index, chunk] of chunks.entries()) {
+          const segments = await api.musicLyricsTranscribe(entryId, chunk)
+          const ceiling = chunk.offsetSeconds + chunk.durationSeconds - 1
+          const isLast = index === chunks.length - 1
+          for (const segment of segments) {
+            const tokens = segment.tokens.filter(token => token.t >= cutoff && (isLast || token.t < ceiling))
+            if (tokens.length === 0) continue
+            merged.push({ start: segment.start, end: segment.end, text: segment.text, tokens })
+          }
+          cutoff = ceiling
+        }
+        const entries = await api.musicLyricsTiming(entryId, merged)
         setHistory(entries)
       } catch {
         alignedRef.current.delete(entryId)

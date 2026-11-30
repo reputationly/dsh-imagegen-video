@@ -341,6 +341,7 @@ export const MUSIC_API = {
   /** ASR lyric alignment: readiness, transcription submission and the manual time offset. */
   lyricsTiming: '/api/dsh-imagegen/music/lyrics-timing',
   lyricsTimingStatus: '/api/dsh-imagegen/music/lyrics-timing/status',
+  lyricsTimingTranscribe: '/api/dsh-imagegen/music/lyrics-timing/transcribe',
 } as const
 
 /**

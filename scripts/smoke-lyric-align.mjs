@@ -96,7 +96,8 @@ async function checkAsync(name, fn) {
   try { await fn(); results.push(['PASS', name]) } catch (error) { results.push(['FAIL', name, error.message]) }
 }
 
-// route: fake speech service + real store in a temp home
+// route: fake speech service mirroring the real service shape — listProviders
+// carries info only; readiness lives in snapshot().
 {
   const { mkdtempSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -106,9 +107,57 @@ async function checkAsync(name, fn) {
   process.env.DSH_HOME = dataRoot
   const rootUrl = new URL('../', import.meta.url)
   const host = await import(new URL('lib/index.js', rootUrl).href)
-  const store = await import(new URL('lib/music-store.js', rootUrl).href).catch(() => null)
-  // Seed one entry through the real append path.
-  await checkAsync('route transcribes chunks, dedupes overlaps and persists timing', async () => {
+
+  const tokensFor = () => {
+    const texts = ['今天下午三点钟', '阳光洒在窗台上']
+    const tokens = []
+    let t = 0.5
+    for (const line of texts) { for (const c of [...line]) { tokens.push({ t, token: c }); t += 0.2 } t += 1 }
+    return tokens
+  }
+  // Mirrors the real SpeechToText service: listProviders has no preparation,
+  // snapshot() joins provider info with preparation plus the user selection.
+  const speech = {
+    listProviders: () => [{ id: 'sensevoice-local' }],
+    snapshot: () => ({
+      providers: [{ id: 'sensevoice-local', preparation: { phase: 'ready' } }],
+      selection: { providerId: 'sensevoice-local', language: 'auto' },
+    }),
+    resolve: request => request,
+    transcribe: async () => ({
+      text: 'x', audioSeconds: 1, inferenceSeconds: 0.1,
+      segments: [{ start: 0, end: 5, text: 'x', tokens: tokensFor() }],
+    }),
+  }
+  const routes = host.makeRoutes({
+    settings: { describe: () => [], mutate: async () => {}, writable: true },
+    speech: () => speech,
+  })
+  const statusRoute = routes.find(row => row.path === '/api/dsh-imagegen/music/lyrics-timing/status')
+  const timingRoute = routes.find(row => row.path === '/api/dsh-imagegen/music/lyrics-timing')
+  const transcribeRoute = routes.find(row => row.path === '/api/dsh-imagegen/music/lyrics-timing/transcribe')
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const route = url.pathname.endsWith('/status') ? statusRoute : url.pathname.endsWith('/transcribe') ? transcribeRoute : timingRoute
+    void route.handler(req, res)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const post = async (path, body) => await (await fetch(`${base}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}),
+  })).json()
+
+  await checkAsync('status reads readiness from snapshot, never from listProviders', async () => {
+    assert.notEqual(statusRoute, undefined)
+    assert.equal(speech.listProviders()[0].preparation, undefined, 'the real service shape carries no preparation on listProviders')
+    const status = await post('/api/dsh-imagegen/music/lyrics-timing/status')
+    assert.equal(status.available, true)
+    assert.equal(status.providerId, 'sensevoice-local')
+    assert.equal(status.phase, 'ready', 'readiness comes from snapshot()')
+  })
+
+  await checkAsync('transcribe shifts one chunk and align persists validated segments', async () => {
+    assert.notEqual(transcribeRoute, undefined)
     const lyrics = '[Verse]\n今天下午三点钟\n阳光洒在窗台上'
     const entries = await host.appendMusicHistory(
       { play: 'song', tier: 'standard', prompt: '测试', lyrics },
@@ -116,65 +165,63 @@ async function checkAsync(name, fn) {
       { title: '对齐测试' },
     )
     const entryId = entries[0].id
-    // Heard tokens covering both lines; the overlap region repeats the first line tail.
-    const tokensFor = offset => {
-      const texts = ['今天下午三点钟', '阳光洒在窗台上']
-      const tokens = []
-      let t = 0.5
-      for (const line of texts) { for (const c of [...line]) { tokens.push({ t, token: c }); t += 0.2 } t += 1 }
-      return tokens
+    const wav = Buffer.alloc(44 + 32000 * 5)
+    const chunk = await post('/api/dsh-imagegen/music/lyrics-timing/transcribe', { entryId, offsetSeconds: 108, wavBase64: wav.toString('base64') })
+    assert.equal(chunk.ok, true)
+    assert.ok(chunk.segments.length > 0)
+    assert.equal(chunk.segments[0].tokens[0].t, 108.5, 'tokens shifted by the chunk offset')
+    const answer = await post('/api/dsh-imagegen/music/lyrics-timing', { entryId, segments: chunk.segments })
+    assert.equal(answer.ok, true)
+    assert.equal(answer.lyricTiming.source, 'asr')
+    assert.equal(answer.lyricTiming.providerId, 'sensevoice-local')
+    assert.ok(answer.lyricTiming.lines.length >= 2)
+    assert.ok(answer.lyricTiming.lines[0].start < answer.lyricTiming.lines[1].start)
+    // segment validation: garbage shapes are refused
+    for (const bad of [
+      [{ start: NaN, end: 1, text: 'x', tokens: [] }],
+      [{ start: 0, end: 1, text: 'x', tokens: [{ t: Infinity, token: 'x' }] }],
+      [],
+    ]) {
+      const refused = await post('/api/dsh-imagegen/music/lyrics-timing', { entryId, segments: bad })
+      assert.equal(refused.ok, false, 'invalid segments refused: ' + JSON.stringify(bad).slice(0, 60))
     }
-    const speech = {
-      listProviders: () => [{ id: 'sensevoice-local', preparation: { phase: 'ready' } }],
-      resolve: request => request,
-      transcribe: async spec => ({
-        text: 'x', audioSeconds: 1, inferenceSeconds: 0.1,
-        segments: [{ start: 0, end: 5, text: 'x', tokens: tokensFor(0) }],
-      }),
-    }
-    const routes = host.makeRoutes({
-      settings: { describe: () => [], mutate: async () => {}, writable: true },
-      speech: () => speech,
-    })
-    const statusRoute = routes.find(row => row.path === '/api/dsh-imagegen/music/lyrics-timing/status')
-    const timingRoute = routes.find(row => row.path === '/api/dsh-imagegen/music/lyrics-timing')
-    assert.notEqual(statusRoute, undefined)
-    assert.notEqual(timingRoute, undefined)
-    const server = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const route = url.pathname.endsWith('/status') ? statusRoute : timingRoute
-      void route.handler(req, res)
-    })
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-    try {
-      const base = `http://127.0.0.1:${server.address().port}`
-      const status = await (await fetch(`${base}/api/dsh-imagegen/music/lyrics-timing/status`, { method: 'POST' })).json()
-      assert.equal(status.available, true)
-      assert.equal(status.providerId, 'sensevoice-local')
-      // one full chunk; the client normally slices, here one chunk covers the song
-      const wav = Buffer.alloc(44 + 32000 * 5)
-      const answer = await (await fetch(`${base}/api/dsh-imagegen/music/lyrics-timing`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ entryId, chunks: [{ offsetSeconds: 0, wavBase64: wav.toString('base64') }] }),
-      })).json()
-      assert.equal(answer.ok, true)
-      assert.equal(answer.lyricTiming.source, 'asr')
-      assert.equal(answer.lyricTiming.providerId, 'sensevoice-local')
-      assert.ok(answer.lyricTiming.lines.length >= 2, 'lines aligned')
-      assert.ok(answer.lyricTiming.lines[0].start < answer.lyricTiming.lines[1].start, 'ordered')
-      const offset = await (await fetch(`${base}/api/dsh-imagegen/music/lyrics-timing`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ entryId, offsetSeconds: 1.5 }),
-      })).json()
-      assert.equal(offset.ok, true)
-      assert.equal(offset.lyricTiming.offsetSeconds, 1.5)
-      const persisted = (await host.listMusicHistory()).find(row => row.id === entryId)
-      assert.equal(persisted.lyricTiming.offsetSeconds, 1.5)
-      assert.equal(persisted.lyricTiming.lines.length, answer.lyricTiming.lines.length)
-    } finally {
-      await new Promise(resolve => server.close(resolve))
-    }
+    // offset: finite validation and the ±30 s clamp
+    const wild = await post('/api/dsh-imagegen/music/lyrics-timing', { entryId, offsetSeconds: 99 })
+    assert.equal(wild.lyricTiming.offsetSeconds, 30, 'offset clamped to +30')
+    const clampedLow = await post('/api/dsh-imagegen/music/lyrics-timing', { entryId, offsetSeconds: -99 })
+    assert.equal(clampedLow.lyricTiming.offsetSeconds, -30, 'offset clamped to -30')
+    const nan = await post('/api/dsh-imagegen/music/lyrics-timing', { entryId, offsetSeconds: 'x' })
+    assert.equal(nan.lyricTiming, undefined, 'non-number offset rejected before validation')
+    const persisted = (await host.listMusicHistory()).find(row => row.id === entryId)
+    assert.equal(persisted.lyricTiming.offsetSeconds, -30)
   })
+
+  await new Promise(resolve => server.close(resolve))
+
+  await checkAsync('client dedupe drops the repeated overlap half', async () => {
+    // Simulate the client merge: chunk A covers [0,110), chunk B starts at 108;
+    // tokens in [108,109) arrive in both and must survive exactly once.
+    const chunkA = [{ start: 0, end: 110, text: 'a', tokens: [{ t: 108.5, token: 'X' }, { t: 109.5, token: 'Y' }] }]
+    const chunkB = [{ start: 0, end: 5, text: 'b', tokens: [{ t: 108.4, token: 'X' }, { t: 109.6, token: 'Y' }, { t: 111.0, token: 'Z' }] }]
+    const merged = []
+    let cutoff = 0
+    const chunks = [
+      { offsetSeconds: 0, durationSeconds: 110, segments: chunkA },
+      { offsetSeconds: 108, durationSeconds: 5, segments: chunkB },
+    ]
+    for (const [index, chunk] of chunks.entries()) {
+      const ceiling = chunk.offsetSeconds + chunk.durationSeconds - 1
+      const isLast = index === chunks.length - 1
+      for (const segment of chunk.segments) {
+        const tokens = segment.tokens.filter(token => token.t >= cutoff && (isLast || token.t < ceiling))
+        if (tokens.length > 0) merged.push({ tokens })
+      }
+      cutoff = ceiling
+    }
+    const all = merged.flatMap(row => row.tokens.map(token => token.token + '@' + token.t))
+    assert.deepEqual(all, ['X@108.5', 'Y@109.6', 'Z@111'], 'every overlapped token survives exactly once, split at the midpoint')
+  })
+
   rmSync(dataRoot, { recursive: true, force: true })
 }
 
