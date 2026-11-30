@@ -33,7 +33,6 @@ import { dshNodeModules, themeCss } from './lib/dsh-theme.mjs'
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const OUT_INDEX = process.argv.indexOf('--out')
 const OUT_DIR = OUT_INDEX > 0 ? process.argv[OUT_INDEX + 1] : join(ROOT, '.music-layout-preview', 'shots')
-mkdirSync(OUT_DIR, { recursive: true })
 
 const CHROME = findChrome()
 if (CHROME === null) {
@@ -58,6 +57,8 @@ if (build.status !== 0) {
   console.error('FAIL: preview build did not complete\n' + build.stderr + build.stdout)
   process.exit(1)
 }
+// The build cleans its output directory, which holds the default shots dir.
+mkdirSync(OUT_DIR, { recursive: true })
 const BUNDLE = join(ROOT, '.music-layout-preview', 'preview.js')
 if (!existsSync(BUNDLE)) {
   console.error('FAIL: preview build produced no preview.js')
