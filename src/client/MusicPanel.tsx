@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
-import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier } from '../protocol.ts'
+import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier, MusicVideoTarget } from '../protocol.ts'
 import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 
@@ -24,6 +24,27 @@ function elapsedSeconds(task: MusicTaskSummary, now: number): number {
 interface MusicPanelProps {
   api: ImageGenApi
   active?: boolean
+  /**
+   * Put one history entry's audio on the canvas.
+   *
+   * The host copies the bytes into the canvas asset library; the music history
+   * keeps only 30 entries, so a canvas must not depend on it still being there.
+   */
+  onAddToCanvas?: (entryId: string) => void
+  /**
+   * The clip a 「配乐」 click is about.
+   *
+   * Consumed once: the panel switches to `video-bgm`, then tells the parent to
+   * clear it, so returning to the music tab does not silently stay in a mode the
+   * user left.
+   */
+  videoTarget?: MusicVideoTarget
+  onVideoTargetHandled?: () => void
+  /**
+   * A scored clip was produced: the parent refreshes the video history and puts
+   * the new clip back on the canvas it came from.
+   */
+  onVideoProduced?: (video: { url: string; mime: string; duration?: number; canvasId?: string; title?: string }) => void
 }
 
 function numericInput(value: string): number | undefined {
@@ -45,6 +66,7 @@ function statusLabel(status: MusicTaskSummary['status']): string {
 }
 
 function playTitle(play: MusicPlay): string {
+  if (play === 'video-bgm') return tt('music.title.videoBgm')
   if (play === 'instrumental') return tt('music.title.instrumental')
   if (play === 'cover') return tt('music.title.cover')
   if (play === 'score') return tt('music.title.score')
@@ -52,6 +74,7 @@ function playTitle(play: MusicPlay): string {
 }
 
 function playSubtitle(play: MusicPlay): string {
+  if (play === 'video-bgm') return tt('music.subtitle.videoBgm')
   if (play === 'instrumental') return tt('music.subtitle.instrumental')
   if (play === 'cover') return tt('music.subtitle.cover')
   if (play === 'score') return tt('music.subtitle.score')
@@ -59,6 +82,7 @@ function playSubtitle(play: MusicPlay): string {
 }
 
 function promptPlaceholder(play: MusicPlay): string {
+  if (play === 'video-bgm') return tt('music.prompt.videoBgmPlaceholder')
   if (play === 'instrumental') return tt('music.prompt.instrumentalPlaceholder')
   if (play === 'cover') return tt('music.prompt.coverPlaceholder')
   if (play === 'score') return tt('music.prompt.scorePlaceholder')
@@ -66,6 +90,7 @@ function promptPlaceholder(play: MusicPlay): string {
 }
 
 function submitLabel(play: MusicPlay): string {
+  if (play === 'video-bgm') return tt('music.submit.videoBgm')
   if (play === 'instrumental') return tt('music.submit.instrumental')
   if (play === 'cover') return tt('music.submit.cover')
   if (play === 'score') return tt('music.submit.score')
@@ -104,7 +129,7 @@ function validateAbcText(value: string): string | undefined {
   return undefined
 }
 
-export function MusicPanel({ api, active = true }: MusicPanelProps) {
+export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onVideoTargetHandled, onVideoProduced }: MusicPanelProps) {
   const [play, setPlay] = useState<MusicPlay>('song')
   const [tier, setTier] = useState<MusicTier>('standard')
   const [prompt, setPrompt] = useState('')
@@ -123,6 +148,25 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const [referenceAudioBytes, setReferenceAudioBytes] = useState<number | undefined>(undefined)
   const [abc, setAbc] = useState('')
   const [originalAbc, setOriginalAbc] = useState('')
+  /**
+   * The history entry this draft derives from, set by 改谱 / 改编它.
+   *
+   * Bound to the click and cleared as soon as the user picks another play mode:
+   * it says "I continued from that one", never "this content resembles that one".
+   */
+  const [sourceEntryId, setSourceEntryId] = useState<string | undefined>(undefined)
+  /**
+   * The clip this form is scoring, kept locally after adoption.
+   *
+   * The parent's `videoTarget` is one-shot (returning to the music tab must not
+   * drop the user back into video-bgm), but the form still needs the clip while
+   * it is open — including across a "修改参数重试" of a failed task.
+   */
+  const [bgmTarget, setBgmTarget] = useState<MusicVideoTarget | undefined>(undefined)
+  /** Which (entry, mode) pair is currently mixing, if any. Free, but not instant. */
+  const [mixing, setMixing] = useState<{ entryId: string; mode: 'mix' | 'replace' } | null>(null)
+  /** Mixing is local and repeatable; a failure keeps the buttons and says why. */
+  const [mixError, setMixError] = useState<string | null>(null)
   const [tasks, setTasks] = useState<MusicTaskSummary[]>([])
   const [history, setHistory] = useState<MusicHistoryEntry[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -142,7 +186,9 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       play,
       tier: play === 'song' ? tier : undefined,
       prompt: prompt.trim(),
-      ...play === 'instrumental' ? {} : { lyrics },
+      // A video score carries no lyrics at all: not even an empty string, so the
+      // wire payload matches what the mode means.
+      ...play === 'instrumental' || play === 'video-bgm' ? {} : { lyrics },
       ...play === 'instrumental' || play === 'song' && instrumental ? { instrumental: true } : {},
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
@@ -154,8 +200,10 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       ...play === 'cover' ? { coverMode } : {},
       ...play === 'cover' && coverMode === 'fast' && numericInput(coverStrength) !== undefined ? { coverStrength: numericInput(coverStrength) } : {},
       ...play === 'score' ? { abc } : {},
+      ...sourceEntryId === undefined ? {} : { sourceEntryId },
+      ...play === 'video-bgm' && bgmTarget !== undefined ? { targetVideo: bgmTarget } : {},
     }
-  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc])
+  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc, sourceEntryId, bgmTarget])
   const route = useMemo(() => routeMusic(draft), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
@@ -207,7 +255,35 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     return () => { window.clearInterval(timer) }
   }, [active, hasLiveTask])
 
+  // Adopt the clip the canvas handed over: enter video-bgm exactly once, with a
+  // form that carries no lyrics and no tier, and tell the parent it was consumed.
+  useEffect(() => {
+    if (videoTarget === undefined) return
+    setPlay('video-bgm')
+    setBgmTarget(videoTarget)
+    setTier('standard')
+    setLyrics('')
+    setInstrumental(false)
+    setAbc('')
+    setOriginalAbc('')
+    setSourceEntryId(undefined)
+    setError(null)
+    setNotice(null)
+    onVideoTargetHandled?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoTarget])
+
   const selected = history.find(entry => entry.id === selectedId) ?? history[0]
+  /** Version facts for the selected entry: its number, its series, its parent. */
+  const selectedVersion = useMemo(() => {
+    if (selected === undefined) return undefined
+    const root = selected.rootId ?? selected.id
+    return {
+      generation: selected.generation ?? 1,
+      seriesCount: history.filter(entry => (entry.rootId ?? entry.id) === root).length,
+      parentId: selected.parentId === undefined ? undefined : history.find(entry => entry.id === selected.parentId)?.id,
+    }
+  }, [history, selected])
   const liveTask = tasks.find(task => task.status === 'queued' || task.status === 'running') ?? tasks[0]
   const unsavedCompletedTask = tasks.find(task => task.status === 'completed' && task.resultAudio !== undefined && task.resultEntryId === undefined)
 
@@ -234,7 +310,9 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
 
   const chooseReferenceFile = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
-    if (!file.type.startsWith('audio/')) {
+    const audioLike = file.type.startsWith('audio/')
+      || /\.(mp3|wav|m4a|aac|flac|ogg|opus|webm)$/i.test(file.name)
+    if (!audioLike) {
       setError(tt('music.cover.errorAudioType'))
       return
     }
@@ -268,6 +346,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       setReferenceAudioName(`${entry.title}.${audio.mime.includes('wav') ? 'wav' : 'mp3'}`)
       setReferenceAudioBytes(blob.size)
       setPlay('cover')
+      setSourceEntryId(entry.id)
       if (prompt.trim() === '') setPrompt(tt('music.cover.defaultPrompt'))
     } catch {
       setError(tt('music.cover.errorRead'))
@@ -278,6 +357,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     if (entry.scoreAbc === undefined) return
     setPlay('score')
     setTier('standard')
+    setSourceEntryId(entry.id)
     setAbc(entry.scoreAbc)
     setOriginalAbc(entry.scoreAbc)
     setPrompt(entry.prompt)
@@ -337,6 +417,12 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
         return
       }
     }
+    if (play === 'video-bgm' && bgmTarget === undefined) {
+      // Without a clip there is no length to write to, and the host would refuse
+      // it after the click. Say so before the form looks submittable.
+      setError(tt('music.error.needVideoTarget'))
+      return
+    }
     if (play === 'song' && tier === 'master' && lyrics.trim() === '') {
       // The master route cannot accept an empty lyric sheet. Rather than turning
       // a routing constraint into a dead-end error, draft the lyrics first and
@@ -350,7 +436,10 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       await api.musicTaskSubmit(draft)
       await refreshTasks()
     } catch (cause) {
-      setError(errorMessage(cause))
+      // A refused video score never reached the engine, and the user must be able
+      // to tell that from a failed render of something they paid for.
+      const message = errorMessage(cause)
+      setError(message)
     } finally {
       setBusy(false)
     }
@@ -382,6 +471,8 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
     setReferenceAudioBytes(undefined)
     setAbc(request.abc ?? '')
     setOriginalAbc(request.abc ?? '')
+    setSourceEntryId(request.sourceEntryId)
+    setBgmTarget(request.targetVideo)
     setError(null)
   }
   const downloadAudio = async (url: string | undefined, title: string): Promise<void> => {
@@ -413,16 +504,49 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
   const removeEntry = async (id: string): Promise<void> => {
     try { setHistory(await api.musicHistoryRemove(id)) } catch (cause) { setError(errorMessage(cause)) }
   }
+  /**
+   * Mix one score onto the clip it was written for.
+   *
+   * Free and local, so the buttons stay usable afterwards — the user may well
+   * want to hear both modes. A failure never implies paying again: the score is
+   * already in history, and the message says so.
+   */
+  const mixScore = async (entry: MusicHistoryEntry, mode: 'mix' | 'replace'): Promise<void> => {
+    if (entry.targetVideo === undefined) return
+    setMixing({ entryId: entry.id, mode })
+    setMixError(null)
+    setNotice(null)
+    try {
+      const result = await api.musicMixVideo(entry.id, mode)
+      setNotice(tt('music.mix.done'))
+      onVideoProduced?.({
+        url: result.video.url,
+        mime: result.video.mime,
+        ...result.video.duration === undefined ? {} : { duration: result.video.duration },
+        ...entry.targetVideo.canvasId === undefined ? {} : { canvasId: entry.targetVideo.canvasId },
+        ...entry.targetVideo.title === undefined ? {} : { title: entry.targetVideo.title },
+      })
+    } catch (cause) {
+      setMixError(errorMessage(cause))
+    } finally {
+      setMixing(null)
+    }
+  }
+
   const clearHistory = async (): Promise<void> => {
     if (!window.confirm(tt('music.confirm.clear'))) return
     try { setHistory(await api.musicHistoryClear()); setSelectedId(null) } catch (cause) { setError(errorMessage(cause)) }
   }
 
+  const hasVideoTarget = bgmTarget !== undefined || play === 'video-bgm'
   const modes = [
     { id: 'song', name: tt('music.mode.song'), hint: tt('music.mode.songHint'), enabled: true },
     { id: 'instrumental', name: tt('music.mode.instrumental'), hint: tt('music.mode.instrumentalHint'), enabled: true },
     { id: 'cover', name: tt('music.mode.cover'), hint: tt('music.mode.coverHint'), enabled: true },
     { id: 'score', name: tt('music.mode.score'), hint: tt('music.mode.scoreHint'), enabled: true },
+    // Discoverable, but it cannot be entered with an empty form: a score needs
+    // the clip whose length it is written to. The hint says where it starts.
+    { id: 'video-bgm', name: tt('music.mode.videoBgm'), hint: tt('music.mode.videoBgmHint'), enabled: hasVideoTarget },
   ]
 
   return (
@@ -430,7 +554,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
       <nav className={css.modeRail} aria-label={tt('music.nav')}> 
         <h2 className={css.railTitle}>{tt('music.nav')}</h2>
         {modes.map(mode => (
-          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : tt('music.mode.coming')} onClick={() => { if (mode.enabled) { setPlay(mode.id as MusicPlay); if (mode.id !== 'song') setTier('standard') } }}>
+          <button key={mode.id} type="button" className={css.modeButton} data-active={mode.id === play ? 'true' : undefined} disabled={!mode.enabled} title={mode.enabled ? mode.hint : mode.id === 'video-bgm' ? tt('music.mode.videoBgmNeedsVideo') : tt('music.mode.coming')} onClick={() => { if (mode.enabled) { setPlay(mode.id as MusicPlay); setSourceEntryId(undefined); if (mode.id !== 'video-bgm') setBgmTarget(undefined); if (mode.id !== 'song') setTier('standard') } }}>
             <span className={css.modeName}>{mode.name}</span>
             <span className={css.modeHint}>{mode.hint}</span>
           </button>
@@ -443,6 +567,29 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             <h2 className={css.title}>{playTitle(play)}</h2>
             <p className={css.subtitle}>{playSubtitle(play)}</p>
           </div>
+
+          {play === 'video-bgm' ? (
+            <div className={css.field} data-video-bgm-source="">
+              <div className={css.label}>{tt('music.video.source')}</div>
+              {bgmTarget === undefined ? (
+                <div className={css.hint}>{tt('music.mode.videoBgmNeedsVideo')}</div>
+              ) : (
+                <>
+                  <div className={css.referenceSummary} data-ready="true">
+                    {bgmTarget.title ?? tt('music.video.source')}
+                    {' · '}
+                    {bgmTarget.durationSeconds === undefined
+                      ? tt('music.video.durationUnknown')
+                      : tt('music.video.duration', { seconds: Math.round(bgmTarget.durationSeconds * 10) / 10 })}
+                  </div>
+                  <div className={css.hint}>{tt('music.video.localOnly')}</div>
+                  {bgmTarget.durationSeconds !== undefined && bgmTarget.durationSeconds < 5 ? (
+                    <div className={css.hint}>{tt('music.video.shortHint', { min: 5 })}</div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
 
           <div className={css.field}>
             <div className={css.labelRow}><label className={css.label} htmlFor="music-prompt">{tt('music.prompt.label')}</label></div>
@@ -502,7 +649,7 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
             </div>
           ) : null}
 
-          {play !== 'instrumental' ? (
+          {play === 'song' || play === 'cover' || play === 'score' ? (
           <div className={css.field}>
             <div className={css.labelRow}>
               <label className={css.label} htmlFor="music-lyrics">{tt('music.lyrics.label')}</label>
@@ -647,6 +794,59 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                   {selected.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(selected) }}>{tt('music.scoreEdit')}</button> : null}
                 </div>
               </div>
+              {selectedVersion === undefined ? null : (
+                <div className={`${css.historyMeta} ${css.hintSpaced}`}>
+                  <span>{tt('music.version.label', { n: selectedVersion.generation })}</span>
+                  {selectedVersion.seriesCount > 1 ? <span>{tt('music.version.series', { count: selectedVersion.seriesCount })}</span> : null}
+                  {selectedVersion.parentId === undefined ? null : (
+                    <button type="button" className={css.smallButton} onClick={() => { setSelectedId(selectedVersion.parentId ?? null) }}>{tt('music.version.previous')}</button>
+                  )}
+                </div>
+              )}
+              {selected.targetVideo === undefined ? null : (
+                <div className={css.field} data-music-mix="">
+                  <div className={css.label}>{tt('music.video.source')}</div>
+                  <div className={css.hint}>
+                    {selected.targetVideo.title ?? ''}
+                    {selected.targetVideo.durationSeconds === undefined ? '' : ` · ${tt('music.video.duration', { seconds: Math.round(selected.targetVideo.durationSeconds * 10) / 10 })}`}
+                  </div>
+                  {selected.audios[0] === undefined ? (
+                    <div className={css.warning}>{tt('music.mix.unavailable')}</div>
+                  ) : (
+                    <div className={css.historyActions}>
+                      {(['mix', 'replace'] as const).map(mode => {
+                        const entryBusy = mixing?.entryId === selected.id
+                        const thisBusy = entryBusy && mixing?.mode === mode
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={css.smallButton}
+                            disabled={entryBusy}
+                            onClick={() => { void mixScore(selected, mode) }}
+                          >
+                            {thisBusy
+                              ? tt('music.mix.mixing')
+                              : mode === 'mix' ? tt('music.mix.mix') : tt('music.mix.replace')}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {mixError === null ? null : (
+                    <div className={`${css.error} ${css.hintSpaced}`}>
+                      {tt('music.mix.failed')}：{mixError}
+                      {' '}
+                      <button type="button" className={css.linkButton} onClick={() => { setMixError(null) }}>{tt('music.mix.retry')}</button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className={css.historyActions}>
+                {onAddToCanvas !== undefined && selected.audios[0] !== undefined ? (
+                  <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(selected.id) }}>{tt('music.canvas.add')}</button>
+                ) : null}
+              </div>
               {selected.lyrics === undefined ? null : (
                 <details className={css.detailCard} open>
                   <summary>{tt('music.lyrics.detail')}</summary>
@@ -707,10 +907,12 @@ export function MusicPanel({ api, active = true }: MusicPanelProps) {
                 <div className={css.historyMeta}>
                   <span>{formatTime(entry.createdAt)}</span>
                   {entry.scoreAbc === undefined ? null : <span>{tt('music.hasScore')}</span>}
+                  {(entry.generation ?? 1) > 1 ? <span>v{entry.generation}</span> : null}
                 </div>
                 <div className={css.historyActions}>
                   {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void downloadAudio(entry.audios[0]?.url, entry.title) }}>{tt('music.download')}</button> : null}
                   {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { void useEntryAsReference(entry) }}>{tt('music.cover.useEntry')}</button> : null}
+                  {onAddToCanvas !== undefined && entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} onClick={() => { onAddToCanvas(entry.id) }}>{tt('music.canvas.add')}</button> : null}
                   {entry.scoreAbc !== undefined ? <button type="button" className={css.smallButton} onClick={() => { loadScoreForEditing(entry) }}>{tt('music.scoreEdit')}</button> : null}
                   <button type="button" className={css.smallButton} onClick={() => { void removeEntry(entry.id) }}>{tt('music.delete')}</button>
                 </div>

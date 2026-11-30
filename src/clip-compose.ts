@@ -339,6 +339,69 @@ function videoFileFrom(rawUrl: string): { file: string; read: ClipSource['read']
   return undefined
 }
 
+/**
+ * Resolve a served clip URL to the local file its store owns.
+ *
+ * The two stores are the video history and the gallery; see {@link CLIP_SOURCES}.
+ * A URL that is not one of ours, or whose bytes are gone, resolves to undefined
+ * and the caller must fail the run rather than guess a path. Shared with
+ * `clip-bgm.ts` so both local pipelines agree on what "a clip URL" means.
+ */
+export async function resolveServedClip(url: string): Promise<string | undefined> {
+  const found = videoFileFrom(url)
+  if (found === undefined) return undefined
+  const stored = await found.read(found.file)
+  return stored?.path
+}
+
+/**
+ * Persist produced clip bytes as one video-history entry.
+ *
+ * Shared by the stitcher and the score mixer, which is why the geometry is an
+ * INPUT here rather than baked in: a stitched clip is normalised onto the compose
+ * target, while a scored clip keeps whatever the source video really was. Writing
+ * a hardcoded 1280x720 for the latter would make the history, the canvas badge
+ * and the gallery disagree with the file they describe.
+ */
+export async function publishVideoBytes(input: {
+  /** Entry id; generated when omitted (tests pass one to read the result back). */
+  id?: string
+  prompt: string
+  bytes: Uint8Array
+  mime: string
+  duration?: number
+  aspectRatio: string
+  resolution: string
+  canvasId?: string
+}): Promise<{ url: string; mime: string; duration?: number; entryId: string }> {
+  const id = input.id === undefined || input.id.trim() === '' ? localEntryId() : input.id
+  const entries = await appendVideoHistory({
+    id,
+    createdAt: Date.now(),
+    mode: 'compose',
+    model: 'ffmpeg',
+    prompt: input.prompt,
+    aspectRatio: input.aspectRatio,
+    resolution: input.resolution,
+    seconds: input.duration ?? 0,
+    ...input.canvasId === undefined ? {} : { canvas: { canvasId: input.canvasId } },
+    files: [{
+      bytes: Buffer.from(input.bytes),
+      mime: input.mime,
+      ...input.duration === undefined ? {} : { duration: input.duration },
+    }],
+  })
+  const entry = entries.find(item => item.id === id)
+  const file = entry?.videos[0]
+  if (file === undefined) throw new Error('the produced clip did not come back from the video history')
+  return {
+    url: file.url,
+    mime: file.mime,
+    ...file.duration === undefined ? {} : { duration: file.duration },
+    entryId: entry!.id,
+  }
+}
+
 // ---------------------------------------------------------------- composer
 
 /** Defensive entry id, only used when a caller passes none. */
@@ -382,12 +445,7 @@ export function createClipComposer(): ClipComposer {
      * on disk (evicted history entry, foreign URL) resolves to undefined, and
      * the caller must fail the run rather than drop the segment.
      */
-    resolve: async (url: string): Promise<string | undefined> => {
-      const found = videoFileFrom(url)
-      if (found === undefined) return undefined
-      const stored = await found.read(found.file)
-      return stored?.path
-    },
+    resolve: async (url: string): Promise<string | undefined> => await resolveServedClip(url),
 
     stitch: async (input): Promise<ClipStitchResult> => {
       const { ffmpeg, ffprobe } = requireTools()
@@ -437,32 +495,20 @@ export function createClipComposer(): ClipComposer {
      * assembled here, so exactly one place knows the served URL shape.
      */
     publish: async (input): Promise<{ url: string; mime: string; duration?: number }> => {
-      const id = input.id.trim() === '' ? localEntryId() : input.id
-      const entries = await appendVideoHistory({
-        id,
-        createdAt: Date.now(),
-        mode: 'compose',
-        model: 'ffmpeg',
+      const published = await publishVideoBytes({
+        id: input.id,
         prompt: input.prompt,
+        bytes: input.bytes,
+        mime: input.mime,
+        ...input.duration === undefined ? {} : { duration: input.duration },
         aspectRatio: '16:9',
         resolution: `${TARGET_WIDTH}x${TARGET_HEIGHT}`,
-        seconds: input.duration ?? 0,
-        ...input.canvasId === undefined ? {} : { canvas: { canvasId: input.canvasId } },
-        files: [{
-          bytes: Buffer.from(input.bytes),
-          mime: input.mime,
-          ...input.duration === undefined ? {} : { duration: input.duration },
-        }],
+        ...input.canvasId === undefined ? {} : { canvasId: input.canvasId },
       })
-      const entry = entries.find(item => item.id === id)
-      const file = entry?.videos[0]
-      if (file === undefined) {
-        throw new Error('the stitched clip did not come back from the video history')
-      }
       return {
-        url: file.url,
-        mime: file.mime,
-        ...file.duration === undefined ? {} : { duration: file.duration },
+        url: published.url,
+        mime: published.mime,
+        ...published.duration === undefined ? {} : { duration: published.duration },
       }
     },
   }

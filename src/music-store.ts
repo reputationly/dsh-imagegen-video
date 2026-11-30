@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { MusicAudioAsset, MusicGenerateRequest, MusicHistoryEntry, MusicPlay } from './protocol.ts'
+import type { MusicAudioAsset, MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicVideoTarget } from './protocol.ts'
 import { MUSIC_API } from './protocol.ts'
 import { imageDataRoot } from './image-storage-path.ts'
 
@@ -91,6 +91,12 @@ export async function appendMusicHistory(
       })
     }
     const firstLine = (request.lyrics ?? '').split('\n').map(line => line.trim()).find(line => line !== '' && !line.startsWith('[')) ?? ''
+    // The chain is resolved against the index as it is now, before the new row
+    // is prepended: a source that the 30-entry cap already evicted is simply
+    // "no source" rather than an error, because the audio the user paid for is
+    // still worth keeping.
+    const previous = (await readIndex()).filter(row => row.id !== id)
+    const source = request.sourceEntryId === undefined ? undefined : previous.find(row => row.id === request.sourceEntryId)
     const entry: MusicHistoryEntry = {
       id,
       createdAt: Date.now(),
@@ -113,11 +119,19 @@ export async function appendMusicHistory(
       ...(request.channel ?? '').trim() === '' ? {} : { channel: request.channel },
       ...(request.upstream ?? '').trim() === '' ? {} : { model: request.upstream },
       ...request.priceCny === undefined ? {} : { priceCny: request.priceCny },
+      // The clip a video score was written for. Small, and the only thing that
+      // lets the still-unpaid-for mix run after a restart.
+      ...request.targetVideo === undefined ? {} : { targetVideo: request.targetVideo },
       audios: stored,
+      ...source === undefined ? {} : {
+        parentId: source.id,
+        rootId: source.rootId ?? source.id,
+        generation: (source.generation ?? 1) + 1,
+      },
       ...extra.scoreAbc === undefined ? {} : { scoreAbc: extra.scoreAbc },
       ...extra.upstreamTaskId === undefined ? {} : { upstreamTaskId: extra.upstreamTaskId },
     }
-    const entries = [entry, ...(await readIndex()).filter(row => row.id !== id)]
+    const entries = [entry, ...previous]
     const evicted = entries.splice(MUSIC_HISTORY_MAX)
     await writeIndex(entries)
     for (const row of evicted) await removeEntryFiles(row)
@@ -193,6 +207,8 @@ export interface PendingMusicTask {
     coverStrength?: number
     abc?: string
     priceCny?: number
+    sourceEntryId?: string
+    targetVideo?: MusicVideoTarget
   }
 }
 

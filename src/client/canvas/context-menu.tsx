@@ -80,6 +80,8 @@ export interface CanvasContextMenuActions {
   setPickerOpen: (value: boolean) => void
   setSelectedConnectionId: (value: string | null) => void
   setVideoPreviewNodeId: (value: string | null) => void
+  /** 给这段成片配乐：与 hover toolbar 同一个动作。 */
+  requestVideoBgm: (node: CanvasNode) => void
   setPosterTarget: (value: { canvasId: string; nodeId: string } | null) => void
   setCastTarget: (value: string | null) => void
   /** 设置连线用途；`'input'` 即「清除用途」（不写字段）。 */
@@ -153,6 +155,7 @@ if (contextMenu !== null) {
       items.push({ label: tt('canvas.videoPreview'), icon: 'expand', action: () => { A.setVideoPreviewNodeId(node.id) } })
       items.push({ label: tt('canvas.videoDownload'), icon: 'download', action: () => { A.downloadVideoNode(node) } })
       items.push({ label: tt('canvas.storyboard.grabLastFrame'), icon: 'layers', action: () => { void A.continueFromClip(node) } })
+      items.push({ label: tt('canvas.videoBgm'), icon: 'music', action: () => { A.requestVideoBgm(node) } })
     }
     if (node !== undefined && node.type !== 'config') {
       items.push({ label: tt('canvas.skills.button'), icon: 'skill', action: () => A.openSkillMenu(node, { x: contextMenu.screen.x, y: contextMenu.screen.y }) })

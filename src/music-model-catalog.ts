@@ -156,7 +156,17 @@ export function validateMusicIntent(request: MusicGenerateRequest): string | und
   const decision = executionMusicDecision(request)
   const play = request.play ?? 'song'
   const lyrics = request.lyrics?.trim() ?? ''
-  if (play === 'video-bgm') return '给视频配乐将在画布联动中开放，当前请先使用配乐玩法'
+  if (play === 'video-bgm') {
+    // Structure only: the video's real duration, codec and tool availability are
+    // checked by the host's preflight (see `clip-bgm.ts`), which needs ffprobe
+    // and therefore must not live in this pure function.
+    const target = request.targetVideo
+    if (target === undefined || target.url.trim() === '') return '请先在画布上选择一个视频节点，再从它的「配乐」进入'
+    if (lyrics !== '') return '给视频配乐只需要氛围与乐器描述：请清空歌词'
+    if ((request.abc ?? '').trim() !== '') return '给视频配乐不支持 ABC 乐谱'
+    if ((request.referenceAudio ?? '').trim() !== '') return '给视频配乐不使用参考音频'
+    return undefined
+  }
   if (play !== 'song' && play !== 'instrumental' && play !== 'cover' && play !== 'score') return '未知音乐玩法'
   if ((request.resume?.taskId ?? '').trim() !== '') return undefined
 

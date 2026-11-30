@@ -82,6 +82,26 @@ export function nodeSizeFromRatio(size: string | undefined, spec: { width: numbe
     : { width: Math.max(200, Math.round(spec.height * ratio)), height: spec.height }
 }
 
+/**
+ * Node box for a clip, keeping the picture's real aspect ratio.
+ *
+ * `nodeSizeFromRatio` keeps one declared side and CLAMPS the other, which turns a
+ * 9:16 phone clip into a landscape box (and crops the preview). A clip node is a
+ * picture of the clip, so the ratio has to survive: the longest side stays at
+ * `spec.width` and the short side follows the ratio.
+ */
+export function clipNodeSize(
+  videoWidth: number,
+  videoHeight: number,
+  spec: { width: number; height: number },
+): { width: number; height: number } {
+  const long = spec.width
+  const ratio = videoWidth > 0 && videoHeight > 0 ? videoWidth / videoHeight : 16 / 9
+  return ratio >= 1
+    ? { width: long, height: Math.max(100, Math.round(long / ratio)) }
+    : { width: Math.max(100, Math.round(long * ratio)), height: long }
+}
+
 export function nodesBounds(nodes: CanvasNode[]): { minX: number; minY: number; maxX: number; maxY: number } {
   return nodes.reduce((acc, node) => ({
     minX: Math.min(acc.minX, node.x),

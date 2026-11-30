@@ -12,7 +12,7 @@ import {
   GitBranch, Keyboard, Layers, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Palette, Pencil, Plus, Redo2, Scissors, SendHorizonal, Share2, Sparkles, Star,
   Shrink, SquareDashedMousePointer, Trash2, Type, Undo2, Upload, Video, Wand2, Wallpaper,
 } from 'lucide-react'
-import type { CanvasAnnotation, CanvasAssetRef, CanvasConnection, CanvasPromptSetItem, CanvasConnectionRole, CanvasDocument, CanvasProposal, CanvasFileKind, CanvasLayerInfo, CanvasLayerPlanItem, CanvasNode, CanvasRect, CanvasStoryboard, CanvasStoryboardSource, CanvasVideoRef, CanvasSkillConfigApplyResult, CanvasSkillConfigField, CanvasSkillConfigSaveResult, CanvasSkillConfigStep, CanvasSkillConfigView, CanvasSkillDescriptor, CanvasSkillLibrary, CanvasSkillOutput, CanvasSkillRunRequest, CanvasSkillTask, CanvasSketchStroke, CanvasPoseStage, CanvasPoseRig, GenerateRequest, GenerationTask, HistoryEntry, VideoGenerateRequest, VideoHistoryEntry, VideoTaskSummary, VideoMode, VideoResolution } from '../protocol.ts'
+import type { CanvasAnnotation, CanvasAssetRef, CanvasConnection, CanvasPromptSetItem, CanvasConnectionRole, CanvasDocument, CanvasProposal, CanvasFileKind, CanvasLayerInfo, CanvasLayerPlanItem, CanvasNode, CanvasRect, CanvasStoryboard, CanvasStoryboardSource, CanvasVideoRef, CanvasSkillConfigApplyResult, CanvasSkillConfigField, CanvasSkillConfigSaveResult, CanvasSkillConfigStep, CanvasSkillConfigView, CanvasSkillDescriptor, CanvasSkillLibrary, CanvasSkillOutput, CanvasSkillRunRequest, CanvasSkillTask, CanvasSketchStroke, CanvasPoseStage, CanvasPoseRig, GenerateRequest, GenerationTask, HistoryEntry, VideoGenerateRequest, VideoHistoryEntry, VideoTaskSummary, VideoMode, VideoResolution, MusicVideoTarget } from '../protocol.ts'
 import type { CanvasBundleUnresolved } from '../canvas-bundle.ts'
 import { describeVideoModel, durationsOf, VIDEO_RESOLUTIONS } from '../video-model-catalog.ts'
 // The stitch order is a SHARED rule: the host builds its ffmpeg concat list with
@@ -77,7 +77,7 @@ import { CanvasErrorToast, CanvasNoticeToast, CanvasVideoPreviewOverlay, CanvasW
 import { CanvasProposalBar } from './canvas/proposal-bar.tsx'
 import { BackgroundDockMenu, DockAddMenu, ImageDockMenu, NodeAddMenu, TopBarMenu, type DockAddKind } from './canvas/dock-menus.tsx'
 import {
-  annotationAnchor, assetOf, assetToDataUrl, attachedCards, bezierPath, clamp01, clampScale, cloneNodesWithCards, freeColumnX, imageDataUrl, isAnnotationCard, isPoseNode, isSketchNode, layerKindLabel, liveAnnotations, newId, nodeAnchor, nodeMetadata, nodeSizeFromRatio, nodesBounds, normalizeConfigNodeSizes, pruneAnnotations, removeNodesAndCards, resizedRect, sizeForAsset, textStyleOf, usableAsset, videoOf,
+  annotationAnchor, assetOf, assetToDataUrl, attachedCards, bezierPath, clamp01, clampScale, clipNodeSize, cloneNodesWithCards, freeColumnX, imageDataUrl, isAnnotationCard, isPoseNode, isSketchNode, layerKindLabel, liveAnnotations, newId, nodeAnchor, nodeMetadata, nodeSizeFromRatio, nodesBounds, normalizeConfigNodeSizes, pruneAnnotations, removeNodesAndCards, resizedRect, sizeForAsset, textStyleOf, usableAsset, videoOf,
 } from './canvas/node-model.ts'
 import { CONFIG_NODE_SIZE, DROP_IMAGE_MAX_BYTES, WORLD_PAD, POSE_NODE_SIZE, SKETCH_ERASER_RADIUS, SKETCH_WIDTH_DOTS, FILE_NODE_SIZE, GRID_SIZE, IMAGE_NODE_SIZE, LEGACY_CONFIG_NODE_SIZE, MAX_SCALE, MIN_SCALE, PICKER_TABS, SKETCH_COLORS, SKETCH_EXPORT_WIDTH, SKETCH_NODE_SIZE, SKETCH_WIDTHS, STORYBOARD_NODE_SIZE, TEXT_NODE_SIZE } from './canvas/constants.ts'
 import { gridStepFor, invScaleFor, zoomBandOf } from './canvas/zoom-band.ts'
@@ -322,7 +322,8 @@ interface CanvasWorkspaceProps {
    */
   importRequest?: (
     | { source: 'history' | 'gallery'; entryId: string; imageIndex: number }
-    | { source: 'video'; url: string; mime: string; duration?: number; title?: string }
+    | { source: 'music'; entryId: string }
+    | { source: 'video'; url: string; mime: string; duration?: number; title?: string; canvasId?: string }
     | { source: 'annotate'; dataUrl: string }
   )
   onImportRequestHandled?: () => void
@@ -345,6 +346,13 @@ interface CanvasWorkspaceProps {
    * only — a polish/describe run must not trigger a history refetch.
    */
   onClipStored?: () => void
+  /**
+   * 从一段成片发起「给视频配乐」。
+   *
+   * Canvas 只负责把来源交出去（URL/时长提示/所属画布），真正切工作台、进入
+   * video-bgm 表单由 parent 决定：画布不该知道音乐面板怎么开。
+   */
+  onVideoBgmRequest?: (target: MusicVideoTarget) => void
   onOpenSettings?: (kind?: 'generation' | 'enhancement') => void
 }
 
@@ -768,7 +776,7 @@ async function loadStagePano(url: string | null): Promise<HTMLImageElement | nul
 const DROP_IMAGE_MAX_COUNT = 20
 
 export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element {
-  const { api, workspaceRoot, pickDirectory, modelGroups, defaultChannelId, connected, connectedChannelIds, promptReady = connected, history, gallery, tasks, videoGroups, videoTasks, videoHistory, importRequest, onImportRequestHandled, openCanvasId, onOpenCanvasHandled, onClipStored, onOpenSettings, active } = props
+  const { api, workspaceRoot, pickDirectory, modelGroups, defaultChannelId, connected, connectedChannelIds, promptReady = connected, history, gallery, tasks, videoGroups, videoTasks, videoHistory, importRequest, onImportRequestHandled, openCanvasId, onOpenCanvasHandled, onClipStored, onVideoBgmRequest, onOpenSettings, active } = props
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [document, setDocument] = useState<CanvasDocument | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
@@ -3494,6 +3502,52 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   }, [api, withNodeBusy])
 
   /**
+   * Hand one finished clip to the music workspace as a score target.
+   *
+   * Every value comes off the node itself — no request is made here. The duration
+   * is only the label the form shows; the host measures the file with ffprobe
+   * before anything is charged.
+   */
+  const requestVideoBgm = useCallback((node: CanvasNode): void => {
+    const clip = videoOf(node)
+    if (clip === undefined || clip.url === '') return
+    onVideoBgmRequest?.({
+      url: clip.url,
+      ...clip.mime === undefined || clip.mime === '' ? {} : { mime: clip.mime },
+      ...clip.duration === undefined ? {} : { durationSeconds: clip.duration },
+      ...node.title.trim() === '' ? {} : { title: node.title },
+      nodeId: node.id,
+      ...document === null || document.id === '' ? {} : { canvasId: document.id },
+    })
+  }, [document, onVideoBgmRequest])
+
+  /**
+   * Give a clip node the aspect ratio of the picture it shows.
+   *
+   * A clip added from history, the picker or a score mix only carries its served
+   * URL — nothing in the document says whether it is landscape or a phone video,
+   * so the node was created at the 16:9 default and a portrait clip sat cropped
+   * in a landscape card. The element knows the real size as soon as metadata
+   * arrives, and this corrects the node ONCE, only while it still has the
+   * untouched default box: a size the user dragged is their decision, and a
+   * composer run already chose its own.
+   */
+  const fitClipNodeToVideo = useCallback((node: CanvasNode, videoWidth: number, videoHeight: number): void => {
+    if (!(videoWidth > 0) || !(videoHeight > 0)) return
+    const untouched = clipNodeSize(16, 9, IMAGE_NODE_SIZE)
+    if (node.width !== untouched.width || node.height !== untouched.height) return
+    const fitted = clipNodeSize(videoWidth, videoHeight, IMAGE_NODE_SIZE)
+    if (fitted.width === node.width && fitted.height === node.height) return
+    // Keep the centre: connections and neighbours were placed around this node.
+    patchNode(node.id, {
+      width: fitted.width,
+      height: fitted.height,
+      x: Math.round(node.x + (node.width - fitted.width) / 2),
+      y: Math.round(node.y + (node.height - fitted.height) / 2),
+    })
+  }, [patchNode])
+
+  /**
    * Grab the clip's current frame as a new image node.
    *
    * Runs in the browser: the clip is same-origin and already Range-served, so
@@ -5173,7 +5227,9 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
    * the two entry points cannot drift apart.
    */
   const addClipNode = useCallback((clip: { url: string; mime: string; duration?: number; title?: string }): void => {
-    const footprint = nodeSizeFromRatio('16:9', IMAGE_NODE_SIZE)
+    // Created at the default 16:9 box; the element corrects it to the clip's real
+    // ratio as soon as metadata arrives (see `fitClipNodeToVideo`).
+    const footprint = clipNodeSize(16, 9, IMAGE_NODE_SIZE)
     const center = canvasCenter()
     const id = newId('node')
     mutate(previous => ({
@@ -5204,6 +5260,18 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     if (importRequest.source === 'video') {
       const key = `video:${importRequest.url}`
       if (processedImport.current === key) return
+      // A clip that came from a canvas must land on THAT canvas. Hold the
+      // request until the open effect has switched to it, and give up loudly
+      // when it is gone rather than dropping the clip onto whatever is open.
+      const targetCanvasId = importRequest.canvasId ?? ''
+      if (targetCanvasId !== '' && document.id !== targetCanvasId) {
+        const exists = projects.some(project => project.id === targetCanvasId)
+        if (exists) return
+        processedImport.current = key
+        onImportRequestHandled?.()
+        setNotice(tt('canvas.importTargetMissing'))
+        return
+      }
       processedImport.current = key
       // Reference the clip: build a video node pointing at the served URL. No
       // bytes are copied, so adding the same clip twice is cheap.
@@ -5239,6 +5307,24 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       })
       return
     }
+    if (importRequest.source === 'music') {
+      const key = `music:${importRequest.entryId}`
+      if (processedImport.current === key) return
+      processedImport.current = key
+      // The host copies the audio into the canvas asset store, so this branch
+      // never carries bytes: it gets back the same `CanvasAssetRef` shape an
+      // uploaded file would produce, and places it as an ordinary file node.
+      void (async () => {
+        const asset = await api.musicCanvasImport(importRequest.entryId)
+        placeNewNode(createFileNode(asset))
+        setNotice(tt('canvas.musicAdded'))
+        onImportRequestHandled?.()
+      })().catch(caught => {
+        setError(caught instanceof Error ? caught.message : String(caught))
+        onImportRequestHandled?.()
+      })
+      return
+    }
     const requestKey = `${importRequest.source}:${importRequest.entryId}:${importRequest.imageIndex}`
     if (processedImport.current === requestKey) return
     const sourceEntries = importRequest.source === 'history' ? history : gallery
@@ -5259,7 +5345,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       setError(caught instanceof Error ? caught.message : String(caught))
       onImportRequestHandled?.()
     })
-  }, [addAssets, addClipNode, api, createImageNode, document, gallery, history, importRequest, mutate, onImportRequestHandled])
+  }, [addAssets, addClipNode, api, createFileNode, createImageNode, document, gallery, history, importRequest, mutate, onImportRequestHandled, placeNewNode, projects])
 
   // -------------------------------------------------------------- loading
 
@@ -6947,7 +7033,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     openImageNode, openFileNode, openSkillMenu, openNodeAddMenu, scheduleNodeAddMenuClose,
     handleConnectStart, handleResizeStart, beginAnnotationDrag, moveAnnotationDrag, endAnnotationDrag,
     toggleAnnotate, removeNodeBackground, splitLayers, retryGeneration, retryVideoGeneration,
-    grabVideoFrame, continueFromClip, favoriteVideoNode, runStoryboard, submitShot,
+    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, fitClipNodeToVideo, runStoryboard, submitShot,
     startStoryboardStitch, openStoryboardWriteback, clearBrokenVideo, patchSketchStrokes, patchSketchAsset, patchStageRig,
     openStage: (nodeId: string) => { setStageNodeId(nodeId) },
     reportError: (message: string) => { setError(message) },
@@ -6957,7 +7043,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     openImageNode, openFileNode, openSkillMenu, openNodeAddMenu, scheduleNodeAddMenuClose,
     handleConnectStart, handleResizeStart, beginAnnotationDrag, moveAnnotationDrag, endAnnotationDrag,
     toggleAnnotate, removeNodeBackground, splitLayers, retryGeneration, retryVideoGeneration,
-    grabVideoFrame, continueFromClip, favoriteVideoNode, runStoryboard, submitShot,
+    grabVideoFrame, continueFromClip, favoriteVideoNode, requestVideoBgm, fitClipNodeToVideo, runStoryboard, submitShot,
     startStoryboardStitch, openStoryboardWriteback, clearBrokenVideo, patchSketchStrokes, patchSketchAsset, patchStageRig, mutate])
 
   const renderNodeBody = (node: CanvasNode): React.JSX.Element =>
@@ -7227,7 +7313,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     setContextMenu, setCreateMenu, setFileTargetNodeId, setPickerOpen, setSelectedConnectionId,
     setVideoPreviewNodeId, setPosterTarget, setCastTarget, setPolishNode, setNotice,
     openImageNode, openFileNode, openSkillMenu,
-    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip,
+    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip, requestVideoBgm,
     duplicateNode, deleteNode, patchNode, placeNewNode, pasteClipboard, fitView, mutate,
     setConnectionRole, createGroup, renameGroup: beginGroupRename, ungroup,
     reorderLayers: reorderSelection,
@@ -7255,7 +7341,7 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     setContextMenu, setCreateMenu, setFileTargetNodeId, setPickerOpen, setSelectedConnectionId,
     setVideoPreviewNodeId, setPosterTarget, setCastTarget, setPolishNode, setNotice,
     openImageNode, openFileNode, openSkillMenu,
-    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip,
+    downloadNode, downloadFileNode, downloadVideoNode, continueFromClip, requestVideoBgm,
     duplicateNode, deleteNode, patchNode, placeNewNode, pasteClipboard, fitView, mutate,
     setConnectionRole, createGroup, beginGroupRename, ungroup, reorderSelection,
   ])

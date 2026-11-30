@@ -255,6 +255,30 @@ export class ImageGenApi {
   }
 
   /**
+   * Mix one generated score onto the clip it was written for.
+   *
+   * Only the entry and the mode travel: the host reads the target clip from the
+   * score's own history row, so one score can never be spliced onto some other
+   * video by a hand-built request.
+   */
+  async musicMixVideo(entryId: string, mode: 'mix' | 'replace'): Promise<{ entryId: string; video: { url: string; mime: string; duration?: number } }> {
+    const response = await fetch(MUSIC_API.mixVideo, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ musicEntryId: entryId, mode }) })
+    const body = await readEnvelope<{ ok: true; entryId: string; video: { url: string; mime: string; duration?: number } }>(response)
+    return { entryId: body.entryId, video: body.video }
+  }
+
+  /**
+   * Copy one music history entry's first audio into the canvas asset library.
+   *
+   * The host does the copying, so the bytes never travel through the browser as
+   * base64 and the resulting node references a content-addressed canvas asset.
+   */
+  async musicCanvasImport(entryId: string): Promise<CanvasAssetRef> {
+    const response = await fetch(MUSIC_API.canvasImport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId }) })
+    return (await readEnvelope<{ ok: true; asset: CanvasAssetRef }>(response)).asset
+  }
+
+  /**
    * Preview the director plan for a request without rendering it.
    *
    * Runs the same planning code the submit path runs, so what the user sees

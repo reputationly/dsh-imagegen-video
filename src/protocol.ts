@@ -8,7 +8,7 @@
 export const IMAGEGEN_SETTINGS_NAMESPACE = 'dsh-imagegen'
 
 /** Published package version shown by the client UI. */
-export const PLUGIN_VERSION = '1.35.0-suanli.2'
+export const PLUGIN_VERSION = '1.35.0-suanli.3'
 
 /** Same-origin route family (loopback-only, mirroring the dsh-ssh fence). */
 export const SETTINGS_API = {
@@ -329,6 +329,15 @@ export const MUSIC_API = {
   historyRemove: '/api/dsh-imagegen/music/history/remove',
   historyClear: '/api/dsh-imagegen/music/history/clear',
   file: '/api/dsh-imagegen/music/file',
+  /**
+   * Copy one history entry's first audio into the canvas asset library.
+   *
+   * Not a reference to `music/file/...`: canvas assets are content-addressed,
+   * travel with a canvas bundle, and survive the music history's retention cap.
+   */
+  canvasImport: '/api/dsh-imagegen/music/canvas-import',
+  /** Mix a generated score onto the video it was written for, locally and for free. */
+  mixVideo: '/api/dsh-imagegen/music/mix-video',
 } as const
 
 /**
@@ -975,6 +984,24 @@ export type MusicPlay = 'song' | 'instrumental' | 'cover' | 'score' | 'video-bgm
 /** The two user-facing cost/quality tiers for writing a song. */
 export type MusicTier = 'standard' | 'master'
 
+/**
+ * The video a `video-bgm` request writes a score for.
+ *
+ * The clip itself is never uploaded to a music engine: this only carries enough
+ * to show the source, to size the score to the clip, and to find the local file
+ * again when the mix runs on this machine.
+ */
+export interface MusicVideoTarget {
+  /** A host-served clip URL (`VIDEO_API.file/...` or `GALLERY_API.videoFile/...`). */
+  url: string
+  mime?: string
+  /** Client hint at parse time; the host overwrites it with the probed duration. */
+  durationSeconds?: number
+  title?: string
+  nodeId?: string
+  canvasId?: string
+}
+
 /** One request to render music. The client never names an upstream music model. */
 export interface MusicGenerateRequest {
   play: MusicPlay
@@ -1012,6 +1039,16 @@ export interface MusicGenerateRequest {
   coverStrength?: number
   /** ABC score input for the score-editing play. */
   abc?: string
+  /**
+   * The history entry whose audio/score this request derives from.
+   *
+   * Set by the two "continue from this one" actions (改谱 / 改编它). It binds to
+   * the click, not to content similarity: editing the whole score afterwards
+   * still makes this a descendant of that entry.
+   */
+  sourceEntryId?: string
+  /** Present for `video-bgm`: the clip the score is written for. */
+  targetVideo?: MusicVideoTarget
   /** Reattach to an already submitted remote task after a host restart. */
   resume?: { taskId: string; submittedAt: number }
 }
@@ -1067,6 +1104,17 @@ export interface MusicHistoryEntry {
   audios: MusicAudioAsset[]
   scoreAbc?: string
   upstreamTaskId?: string
+  /** The entry this one was derived from, when the user continued from it. */
+  parentId?: string
+  /** The first entry of the series this one belongs to. */
+  rootId?: string
+  /** Read as `generation ?? 1`; only derived takes carry a value above 1. */
+  generation?: number
+  /**
+   * The clip this score was written for, kept so the mix can still run after a
+   * host restart — the paid score must never become "generate it again".
+   */
+  targetVideo?: MusicVideoTarget
 }
 
 /** Internal queue state for one music render. */
