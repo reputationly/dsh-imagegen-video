@@ -308,7 +308,6 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 
 .hero {
   position: relative;
-  overflow: hidden;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-xl);
   padding: 16px;

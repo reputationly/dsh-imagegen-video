@@ -465,6 +465,13 @@ try {
             // --- the 「…」 menu opens and its items are reachable.
             await snap(`document.querySelector('[data-music-more]').click()`)
             await new Promise(resolve => setTimeout(resolve, 200))
+            const menuClip = await snap(`(() => {
+              const hero = document.querySelector('[class*="_hero"]')
+              const menu = document.querySelector('[role="menu"]')
+              if (hero == null || menu == null) return 'missing hero or menu'
+              return getComputedStyle(hero).overflow
+            })()`)
+            if (menuClip === 'hidden') interaction.failures.push('the song actions menu is clipped by the hero card')
             const menuItems = await snap(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent)`)
             for (const expected of ['改编它', '改谱', '下载乐谱', '删除']) {
               if (!menuItems.some(text => text.includes(expected.replace('乐谱', '')) || text.includes(expected))) {
