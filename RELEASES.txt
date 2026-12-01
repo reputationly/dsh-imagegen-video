@@ -22,3 +22,4 @@
 @q253595422/dsh-imagegen-video 1.35.0-suanli.3.3 q253595422-dsh-imagegen-video-1.35.0-suanli.3.3.tgz 6ed63edd073271cec132e92a12a878b0ac2ca617
 @q253595422/dsh-imagegen-video 1.35.0-suanli.3.4 q253595422-dsh-imagegen-video-1.35.0-suanli.3.4.tgz 3aa0570a50c4b463dbbf5331e32dfe3d38e4bab9
 @q253595422/dsh-imagegen-video 1.35.0-suanli.3.5 q253595422-dsh-imagegen-video-1.35.0-suanli.3.5.tgz 1ba9ebde119cef9b26df528012b514612d4264b3
+@q253595422/dsh-imagegen-video 1.35.0-suanli.3.6 q253595422-dsh-imagegen-video-1.35.0-suanli.3.6.tgz ef440d9ff08d3054f9e60501990ca7a676785cdb
