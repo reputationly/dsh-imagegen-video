@@ -260,6 +260,14 @@ export function MusicScoreView({ abc, showAbcText, onToggleAbcText, onEditScore,
     }
   }, [scoreRef, stop])
 
+  const previousAbcRef = useRef(abc)
+  useEffect(() => {
+    if (previousAbcRef.current !== abc) {
+      stop()
+      previousAbcRef.current = abc
+    }
+  }, [abc, stop])
+
   useEffect(() => {
     const element = host.current
     if (element === null) return
