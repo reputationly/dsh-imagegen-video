@@ -583,7 +583,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .lyricLineWrap { display: flex; flex-direction: column; }
 .lyricSection {
   margin-top: 8px;
-  font-size: 10px;
+  font-size: calc(var(--dsh-content-font-size, 14px) - 3px);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--dsw-alias-label-tertiary);
@@ -591,8 +591,8 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .lyricLine {
   padding: 2px 4px;
   margin: 0;
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: calc(var(--dsh-content-font-size, 14px) + 2px);
+  line-height: 1.72;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
@@ -601,14 +601,14 @@ button.lyricLine {
   background: none;
   cursor: pointer;
   font-family: inherit;
-  transition: color 160ms ease, transform 160ms ease, text-shadow 160ms ease;
+  transition: color 160ms ease, font-size 160ms ease, text-shadow 160ms ease;
 }
 button.lyricLine:hover { color: var(--dsw-alias-brand-primary); }
 .lyricLineActive {
+  font-size: calc(var(--dsh-content-font-size, 14px) + 5px);
   font-weight: 750;
   color: var(--dsw-alias-brand-primary);
   text-shadow: 0 0 18px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent);
-  transform: scale(1.025);
 }
 .lyricTimingRow { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 0 2px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 .lyricTimingButton {

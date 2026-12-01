@@ -427,12 +427,21 @@ try {
               const box = document.querySelector('[data-music-lyrics-scroll]')
               const row = box?.querySelector('[data-active="true"]')
               if (box == null || row == null) return { error: 'missing active karaoke row or scroll box' }
+              const inactive = box.querySelector('[data-line-index="1"]')
               const outer = box.getBoundingClientRect()
               const inner = row.getBoundingClientRect()
-              return { delta: Math.abs((inner.top + inner.height / 2) - (outer.top + outer.height / 2)), rowHeight: inner.height }
+              return {
+                delta: Math.abs((inner.top + inner.height / 2) - (outer.top + outer.height / 2)),
+                rowHeight: inner.height,
+                activeFont: parseFloat(getComputedStyle(row).fontSize),
+                inactiveFont: inactive == null ? 0 : parseFloat(getComputedStyle(inactive).fontSize),
+              }
             })()`)
             if (lyricCenter.error !== undefined) interaction.failures.push(lyricCenter.error)
-            else if (lyricCenter.delta > Math.max(24, lyricCenter.rowHeight)) interaction.failures.push('active karaoke line is ' + Math.round(lyricCenter.delta) + 'px away from the lyrics panel centre')
+            else {
+              if (lyricCenter.delta > Math.max(24, lyricCenter.rowHeight)) interaction.failures.push('active karaoke line is ' + Math.round(lyricCenter.delta) + 'px away from the lyrics panel centre')
+              if (!(lyricCenter.activeFont >= lyricCenter.inactiveFont + 1.5)) interaction.failures.push(`active karaoke font is not visibly larger (${lyricCenter.activeFont} vs ${lyricCenter.inactiveFont})`)
+            }
             const lyricShot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
             if (typeof lyricShot.result?.data === 'string') {
               writeFileSync(join(OUT_DIR, 'selected-860x450-lyrics-centered.png'), Buffer.from(lyricShot.result.data, 'base64'))
