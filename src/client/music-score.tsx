@@ -293,10 +293,12 @@ export function MusicScoreView({ abc, showAbcText, onToggleAbcText, onEditScore,
       setFailed(true)
     }
     return () => {
-      synthRef.current?.stop(false)
-      playingRef.current = false
-      setPlaying(false)
-      for (const el of host.current?.querySelectorAll('.score-sounding') ?? []) el.classList.remove('score-sounding')
+      if (element.isConnected) {
+        synthRef.current?.stop(false)
+        playingRef.current = false
+        setPlaying(false)
+      }
+      for (const el of element.querySelectorAll('.score-sounding')) el.classList.remove('score-sounding')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [abc, showAbcText])
