@@ -409,6 +409,21 @@ try {
             if (Math.abs(seeked5 - 6.5) > 0.4) interaction.failures.push('clicking line 5 seeked to ' + seeked5 + ', expected ~6.5')
             const activeAfterSeek = await snap(`document.querySelector('[data-music-lyrics-scroll] [data-active="true"]')?.dataset.lineIndex ?? 'none'`)
             if (!['5', '6'].includes(activeAfterSeek)) interaction.failures.push('active line after seeking to 6.5s is ' + activeAfterSeek + ', expected 5 or 6')
+            await new Promise(resolve => setTimeout(resolve, 900))
+            const lyricCenter = await snap(`(() => {
+              const box = document.querySelector('[data-music-lyrics-scroll]')
+              const row = box?.querySelector('[data-active="true"]')
+              if (box == null || row == null) return { error: 'missing active karaoke row or scroll box' }
+              const outer = box.getBoundingClientRect()
+              const inner = row.getBoundingClientRect()
+              return { delta: Math.abs((inner.top + inner.height / 2) - (outer.top + outer.height / 2)), rowHeight: inner.height }
+            })()`)
+            if (lyricCenter.error !== undefined) interaction.failures.push(lyricCenter.error)
+            else if (lyricCenter.delta > Math.max(24, lyricCenter.rowHeight)) interaction.failures.push('active karaoke line is ' + Math.round(lyricCenter.delta) + 'px away from the lyrics panel centre')
+            const lyricShot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+            if (typeof lyricShot.result?.data === 'string') {
+              writeFileSync(join(OUT_DIR, 'selected-860x450-lyrics-centered.png'), Buffer.from(lyricShot.result.data, 'base64'))
+            }
             const pageScrolled = await snap(`window.scrollY`)
             if (pageScrolled !== 0) interaction.failures.push('karaoke auto-scroll moved the page (scrollY ' + pageScrolled + ')')
             // click line 2 (start 2.9s) seeks the song there
@@ -510,8 +525,18 @@ try {
             }
 
             // --- score playback: the synth clock drives the cursor, and the song pauses.
-            await snap(`(() => { const audio = document.querySelector('[data-music-workspace] audio'); audio.currentTime = 0; return audio.play() })()`)  // deterministically playing, whatever state the battery left
-            await new Promise(resolve => setTimeout(resolve, 400))
+            await snap(`(() => {
+              const audio = document.querySelector('[data-music-workspace] audio')
+              audio.currentTime = 0
+              if (audio.paused) document.querySelector('[data-music-player] button').click()
+            })()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const spectrumBars = await snap(`document.querySelectorAll('[data-music-player] [class*="playerSpectrum"] span').length`)
+            if (spectrumBars !== 24) interaction.failures.push('player spectrum renders ' + spectrumBars + ' bars, expected 24')
+            const spectrumHeights1 = await snap(`[...document.querySelectorAll('[data-music-player] [class*="playerSpectrum"] span')].map(bar => bar.style.height).join('|')`)
+            await new Promise(resolve => setTimeout(resolve, 700))
+            const spectrumHeights2 = await snap(`[...document.querySelectorAll('[data-music-player] [class*="playerSpectrum"] span')].map(bar => bar.style.height).join('|')`)
+            if (spectrumHeights1 === spectrumHeights2) interaction.failures.push('player spectrum did not move while the song played')
             const songPlayingBefore = await snap(`!document.querySelector('[data-music-workspace] audio').paused`)
             if (!songPlayingBefore) interaction.failures.push('setup: the song was not playing before score playback')
             await snap(`document.querySelector('[data-score-play]').click()`)
