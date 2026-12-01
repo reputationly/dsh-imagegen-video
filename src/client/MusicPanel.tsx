@@ -33,7 +33,8 @@ function normalizeVocalLanguage(value: string): string {
   const lowered = trimmed.toLowerCase()
   const legacy: Record<string, string> = { mandarin: 'zh', 'mandarin chinese': 'zh', chinese: 'zh', japanese: 'ja', korean: 'ko', russian: 'ru', english: 'en' }
   const direct = VOCAL_LANGUAGES.find(language => language.value === lowered || language.label === trimmed)
-  return direct?.value ?? legacy[lowered] ?? trimmed
+  const mapped = Object.prototype.hasOwnProperty.call(legacy, lowered) ? legacy[lowered] : undefined
+  return direct?.value ?? mapped ?? trimmed
 }
 
 function assistantLanguage(value: string): string | undefined {
