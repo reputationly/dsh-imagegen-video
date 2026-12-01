@@ -794,6 +794,13 @@ button.lyricLine:hover { color: var(--dsw-alias-brand-primary); }
     linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, transparent), transparent 58%),
     color-mix(in srgb, var(--dsw-alias-bg-layer-1) 92%, var(--dsw-alias-bg-layer-2));
 }
+.hero.emptyHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
 .heroMain { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
 .heroPlayer {
   min-width: 0;
