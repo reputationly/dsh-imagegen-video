@@ -156,7 +156,10 @@ const api = {
   musicTaskList: async () => musicTasks,
   musicTaskCancel: async () => {},
   musicTaskRetry: async () => { throw new Error('preview does not retry') },
-  musicWriteLyrics: async () => '[Verse]\npreview',
+  musicWriteLyrics: async (input) => {
+    ;(window as unknown as { __lastLyricRequest?: unknown }).__lastLyricRequest = input
+    return '[Verse]\npreview'
+  },
   musicHistoryList: async () => musicHistory,
   musicHistoryRemove: async () => musicHistory,
   musicHistoryClear: async () => [],

@@ -260,6 +260,14 @@ export function MusicScoreView({ abc, showAbcText, onToggleAbcText, onEditScore,
     }
   }, [scoreRef, stop])
 
+  const previousAbcRef = useRef(abc)
+  useEffect(() => {
+    if (previousAbcRef.current !== abc) {
+      stop()
+      previousAbcRef.current = abc
+    }
+  }, [abc, stop])
+
   useEffect(() => {
     const element = host.current
     if (element === null) return
@@ -293,13 +301,15 @@ export function MusicScoreView({ abc, showAbcText, onToggleAbcText, onEditScore,
       setFailed(true)
     }
     return () => {
-      synthRef.current?.stop(false)
-      playingRef.current = false
-      setPlaying(false)
-      for (const el of host.current?.querySelectorAll('.score-sounding') ?? []) el.classList.remove('score-sounding')
+      if (element.isConnected) {
+        synthRef.current?.stop(false)
+        playingRef.current = false
+        setPlaying(false)
+      }
+      for (const el of element.querySelectorAll('.score-sounding')) el.classList.remove('score-sounding')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abc])
+  }, [abc, showAbcText])
 
   return (
     <div className={css.scoreTab} data-music-score-panel="">

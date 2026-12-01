@@ -67,7 +67,20 @@ if (!existsSync(BUNDLE)) {
 
 /* ------------------------------------------------------------- page */
 
-const THEME = NODE_MODULES === null ? '' : themeCss(NODE_MODULES)
+const FALLBACK_THEME = `:root {
+  --dsw-alias-background-primary: #ffffff;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #f3f3f6;
+  --dsw-alias-label-primary: #17181d;
+  --dsw-alias-label-primary-inverted: #ffffff;
+  --dsw-alias-label-secondary: #4f535e;
+  --dsw-alias-label-tertiary: #777c89;
+  --dsw-alias-border-l2: #e5e6eb;
+  --dsw-alias-brand-primary: #6557e8;
+  --dsw-alias-button-primary-fill: #6557e8;
+  --dsw-shadow-lv1: 0 10px 28px rgba(18, 20, 38, 0.1);
+}`
+const THEME = NODE_MODULES === null ? FALLBACK_THEME : themeCss(NODE_MODULES)
 
 const PAGE = `<!doctype html>
 <html>
@@ -409,6 +422,30 @@ try {
             if (Math.abs(seeked5 - 6.5) > 0.4) interaction.failures.push('clicking line 5 seeked to ' + seeked5 + ', expected ~6.5')
             const activeAfterSeek = await snap(`document.querySelector('[data-music-lyrics-scroll] [data-active="true"]')?.dataset.lineIndex ?? 'none'`)
             if (!['5', '6'].includes(activeAfterSeek)) interaction.failures.push('active line after seeking to 6.5s is ' + activeAfterSeek + ', expected 5 or 6')
+            await new Promise(resolve => setTimeout(resolve, 900))
+            const lyricCenter = await snap(`(() => {
+              const box = document.querySelector('[data-music-lyrics-scroll]')
+              const row = box?.querySelector('[data-active="true"]')
+              if (box == null || row == null) return { error: 'missing active karaoke row or scroll box' }
+              const inactive = box.querySelector('[data-line-index="1"]')
+              const outer = box.getBoundingClientRect()
+              const inner = row.getBoundingClientRect()
+              return {
+                delta: Math.abs((inner.top + inner.height / 2) - (outer.top + outer.height / 2)),
+                rowHeight: inner.height,
+                activeFont: parseFloat(getComputedStyle(row).fontSize),
+                inactiveFont: inactive == null ? 0 : parseFloat(getComputedStyle(inactive).fontSize),
+              }
+            })()`)
+            if (lyricCenter.error !== undefined) interaction.failures.push(lyricCenter.error)
+            else {
+              if (lyricCenter.delta > Math.max(24, lyricCenter.rowHeight)) interaction.failures.push('active karaoke line is ' + Math.round(lyricCenter.delta) + 'px away from the lyrics panel centre')
+              if (!(lyricCenter.activeFont >= lyricCenter.inactiveFont + 1.5)) interaction.failures.push(`active karaoke font is not visibly larger (${lyricCenter.activeFont} vs ${lyricCenter.inactiveFont})`)
+            }
+            const lyricShot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+            if (typeof lyricShot.result?.data === 'string') {
+              writeFileSync(join(OUT_DIR, 'selected-860x450-lyrics-centered.png'), Buffer.from(lyricShot.result.data, 'base64'))
+            }
             const pageScrolled = await snap(`window.scrollY`)
             if (pageScrolled !== 0) interaction.failures.push('karaoke auto-scroll moved the page (scrollY ' + pageScrolled + ')')
             // click line 2 (start 2.9s) seeks the song there
@@ -437,6 +474,13 @@ try {
             // --- the 「…」 menu opens and its items are reachable.
             await snap(`document.querySelector('[data-music-more]').click()`)
             await new Promise(resolve => setTimeout(resolve, 200))
+            const menuClip = await snap(`(() => {
+              const hero = document.querySelector('[class*="_hero"]')
+              const menu = document.querySelector('[role="menu"]')
+              if (hero == null || menu == null) return 'missing hero or menu'
+              return getComputedStyle(hero).overflow
+            })()`)
+            if (menuClip === 'hidden') interaction.failures.push('the song actions menu is clipped by the hero card')
             const menuItems = await snap(`[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => item.textContent)`)
             for (const expected of ['改编它', '改谱', '下载乐谱', '删除']) {
               if (!menuItems.some(text => text.includes(expected.replace('乐谱', '')) || text.includes(expected))) {
@@ -455,6 +499,37 @@ try {
             await new Promise(resolve => setTimeout(resolve, 600))
             const scoreSvg = await snap(`document.querySelectorAll('[data-music-score] svg [class*="abcjs-note"], [data-music-score] svg [class*="note"]').length`)
             if (scoreSvg === 0) interaction.failures.push('switching to the score tab engraved no notes')
+
+            // --- ABC/notation toggle: text replaces the engraving AND the
+            // round trip re-engraves after the host is remounted.
+            await snap(`document.querySelector('[data-music-tabpanel] button[aria-pressed]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const abcTextVisible = await snap(`document.querySelector('[data-music-tabpanel] pre')?.textContent.includes('X:1')`)
+            if (abcTextVisible !== true) interaction.failures.push('clicking ABC text did not show the ABC source')
+            await snap(`document.querySelector('[data-music-tabpanel] button[aria-pressed]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const scoreSvgRoundTrip = await snap(`document.querySelectorAll('[data-music-score] svg [class*="abcjs-note"], [data-music-score] svg [class*="note"]').length`)
+            if (scoreSvgRoundTrip === 0) interaction.failures.push('returning to notation left an empty engraving host')
+
+            // --- vocal language is a real choice and is passed to the lyric assistant.
+            await snap(`document.querySelector('details summary').click()`)
+            await new Promise(resolve => setTimeout(resolve, 200))
+            const languageOptionCount = await snap(`document.querySelectorAll('select')[0]?.querySelectorAll('option').length ?? 0`)
+            if (languageOptionCount !== 6) interaction.failures.push('vocal language select has ' + languageOptionCount + ' options, expected automatic + 5 languages')
+            await snap(`(() => {
+              const select = document.querySelector('select')
+              select.value = 'ja'
+              select.dispatchEvent(new Event('change', { bubbles: true }))
+              const promptBox = document.querySelector('#music-prompt')
+              const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+              setter.call(promptBox, '演唱一首日文歌曲')
+              promptBox.dispatchEvent(new Event('input', { bubbles: true }))
+            })()`)
+            await new Promise(resolve => setTimeout(resolve, 200))
+            await snap(`[...document.querySelectorAll('button')].find(button => button.textContent.includes('帮我写词')).click()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const lyricRequestLanguage = await snap(`window.__lastLyricRequest?.language`)
+            if (lyricRequestLanguage !== 'Japanese') interaction.failures.push('Japanese vocal language sent ' + String(lyricRequestLanguage) + ' to lyric assistant, expected Japanese')
             const panelGeom = await snap(`(() => {
               const panel = document.querySelector('[data-music-tabpanel]')
               const scroll = document.querySelector('[data-music-score]')
@@ -479,8 +554,18 @@ try {
             }
 
             // --- score playback: the synth clock drives the cursor, and the song pauses.
-            await snap(`(() => { const audio = document.querySelector('[data-music-workspace] audio'); audio.currentTime = 0; return audio.play() })()`)  // deterministically playing, whatever state the battery left
-            await new Promise(resolve => setTimeout(resolve, 400))
+            await snap(`(() => {
+              const audio = document.querySelector('[data-music-workspace] audio')
+              audio.currentTime = 0
+              if (audio.paused) document.querySelector('[data-music-player] button').click()
+            })()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const spectrumBars = await snap(`document.querySelectorAll('[data-music-player] [class*="playerSpectrum"] span').length`)
+            if (spectrumBars !== 24) interaction.failures.push('player spectrum renders ' + spectrumBars + ' bars, expected 24')
+            const spectrumHeights1 = await snap(`[...document.querySelectorAll('[data-music-player] [class*="playerSpectrum"] span')].map(bar => bar.style.height).join('|')`)
+            await new Promise(resolve => setTimeout(resolve, 700))
+            const spectrumHeights2 = await snap(`[...document.querySelectorAll('[data-music-player] [class*="playerSpectrum"] span')].map(bar => bar.style.height).join('|')`)
+            if (spectrumHeights1 === spectrumHeights2) interaction.failures.push('player spectrum did not move while the song played')
             const songPlayingBefore = await snap(`!document.querySelector('[data-music-workspace] audio').paused`)
             if (!songPlayingBefore) interaction.failures.push('setup: the song was not playing before score playback')
             await snap(`document.querySelector('[data-score-play]').click()`)

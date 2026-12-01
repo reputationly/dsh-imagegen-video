@@ -274,8 +274,8 @@ export class ImageGenerationRuntime {
     const answer = await host.complete({
       temperature: 0.75,
       maxTokens: 1800,
-      system: '你是中文歌词创作助手。根据用户主题写一首可直接用于 AI 音乐生成的分段歌词。使用 [Verse]、[Chorus]、[Bridge] 等段落标签；不要输出歌名、解释、Markdown 或额外说明。歌词应自然、有画面、避免陈词滥调，长度适中。',
-      content: `主题：${request.topic}\n语言：${request.language ?? '中文'}\n曲风：${request.style ?? '按主题自动判断'}`,
+      system: '你是多语言歌词创作助手。根据用户主题写一首可直接用于 AI 音乐生成的分段歌词。必须严格使用用户指定或主题中明确要求的语言写作；使用 [Verse]、[Chorus]、[Bridge] 等段落标签；不要输出歌名、解释、Markdown 或额外说明。歌词应自然、有画面、避免陈词滥调，长度适中。',
+      content: `主题：${request.topic}\n语言：${request.language?.trim() || '自动判断；主题明确要求某种语言时必须使用该语言，否则使用中文'}\n曲风：${request.style ?? '按主题自动判断'}`,
       ...signal === undefined ? {} : { signal },
     })
     // Reasoning blocks must never enter the lyrics editor. A fenced answer is

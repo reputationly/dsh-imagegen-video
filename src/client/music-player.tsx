@@ -21,6 +21,35 @@ export interface AudioPlayer {
   play: () => void
   pause: () => void
   seek: (seconds: number) => void
+  spectrum: readonly number[]
+  analyzable: boolean
+}
+
+const SPECTRUM_BAR_COUNT = 24
+const EMPTY_SPECTRUM = Array.from({ length: SPECTRUM_BAR_COUNT }, () => 0)
+
+function readSpectrum(analyser: AnalyserNode): number[] {
+  const data = new Uint8Array(analyser.frequencyBinCount)
+  analyser.getByteFrequencyData(data)
+  const usable = Math.max(1, Math.floor(data.length * 0.78))
+  return Array.from({ length: SPECTRUM_BAR_COUNT }, (_, index) => {
+    const start = Math.floor((index / SPECTRUM_BAR_COUNT) ** 1.45 * usable)
+    const end = Math.max(start + 1, Math.floor(((index + 1) / SPECTRUM_BAR_COUNT) ** 1.45 * usable))
+    let total = 0
+    for (let bin = start; bin < end && bin < data.length; bin++) total += data[bin]
+    return Math.min(1, total / (end - start) / 255)
+  })
+}
+
+function canAnalyzeAudio(src: string | undefined): boolean {
+  if (src === undefined) return false
+  if (src.startsWith('blob:') || src.startsWith('data:')) return true
+  try {
+    const url = new URL(src, window.location.href)
+    return url.protocol === window.location.protocol && url.host === window.location.host
+  } catch {
+    return false
+  }
 }
 
 function clampTime(value: number, duration: number | undefined): number {
@@ -33,10 +62,16 @@ function clampTime(value: number, duration: number | undefined): number {
  * player never keeps playing the previous entry underneath a new selection.
  */
 export function useAudioPlayer(src: string | undefined): AudioPlayer {
+  const analyzable = canAnalyzeAudio(src)
   const elementRef = useRef<HTMLAudioElement | null>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState<number | undefined>(undefined)
+  const [spectrum, setSpectrum] = useState<readonly number[]>(EMPTY_SPECTRUM)
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const analyserRef = useRef<AnalyserNode | null>(null)
+  const sourceRef = useRef<MediaElementAudioSourceNode | null>(null)
+  const connectedElementRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
     const element = elementRef.current
@@ -46,12 +81,26 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
     setDuration(undefined)
   }, [src])
 
+  useEffect(() => () => {
+    const context = audioContextRef.current
+    audioContextRef.current = null
+    analyserRef.current = null
+    sourceRef.current?.disconnect()
+    sourceRef.current = null
+    if (context !== null) void context.close().catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    if (!playing) setSpectrum(EMPTY_SPECTRUM)
+  }, [playing])
+
   // Ten updates a second: smooth enough for the karaoke line and the score
   // cursor, cheap enough to re-render the panel on every tick.
   useEffect(() => {
     if (!playing) return
     let frame = 0
     let last = -1
+    let lastSpectrumAt = 0
     const tick = (): void => {
       const element = elementRef.current
       if (element !== null) {
@@ -61,6 +110,12 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
           setCurrentTime(element.currentTime)
         }
       }
+      const analyser = analyserRef.current
+      const nowMs = performance.now()
+      if (analyser !== null && nowMs - lastSpectrumAt > 66) {
+        lastSpectrumAt = nowMs
+        setSpectrum(readSpectrum(analyser))
+      }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -68,6 +123,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
   }, [playing])
 
   const toggle = useCallback(() => {
+    if (audioContextRef.current?.state === 'suspended') void audioContextRef.current.resume()
     const element = elementRef.current
     if (element === null) return
     if (element.paused) {
@@ -88,6 +144,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
   }, [])
 
   const play = useCallback(() => {
+    if (audioContextRef.current?.state === 'suspended') void audioContextRef.current.resume()
     const element = elementRef.current
     if (element === null) return
     if (element.paused) {
@@ -109,6 +166,27 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
         elementRef.current.pause()
       }
       elementRef.current = element
+      if (element !== null && connectedElementRef.current !== element && analyzable) {
+        try {
+          const AudioContextConstructor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          if (AudioContextConstructor !== undefined) {
+            const context = audioContextRef.current ?? new AudioContextConstructor()
+            audioContextRef.current = context
+            const analyser = context.createAnalyser()
+            analyser.fftSize = 128
+            analyser.smoothingTimeConstant = 0.72
+            sourceRef.current?.disconnect()
+            const source = context.createMediaElementSource(element)
+            sourceRef.current = source
+            source.connect(analyser)
+            analyser.connect(context.destination)
+            analyserRef.current = analyser
+            connectedElementRef.current = element
+          }
+        } catch {
+          analyserRef.current = null
+        }
+      }
       if (element !== null) {
         element.onloadedmetadata = () => {
           if (Number.isFinite(element.duration)) setDuration(element.duration)
@@ -118,7 +196,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
           setCurrentTime(0)
         }
       }
-    }, []),
+    }, [analyzable]),
     playing,
     currentTime,
     duration,
@@ -126,6 +204,8 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
     play,
     pause,
     seek,
+    spectrum,
+    analyzable,
   }
 }
 
@@ -189,6 +269,15 @@ export function PlayerBar({ player, compact = false }: { player: AudioPlayer; co
       >
         {player.playing ? <Pause size={compact ? 13 : 15} /> : <Play size={compact ? 13 : 15} />}
       </button>
+      {compact ? null : (
+        <div className={css.playerSpectrum} aria-hidden="true">
+          {player.spectrum.map((level, index) => {
+            const idleWave = 0.18 + 0.16 * (0.5 + 0.5 * Math.sin(index * 0.82)) + 0.08 * (0.5 + 0.5 * Math.cos(index * 0.37))
+            const height = Math.min(100, 24 + idleWave * 42 + level * 42)
+            return <span key={index} data-energy={level > 0.08 ? 'true' : undefined} style={{ height: `${height}%` }} />
+          })}
+        </div>
+      )}
       <div
         ref={barRef}
         className={css.playerTrack}
@@ -219,7 +308,7 @@ export function InlinePlayer({ src, compact = false }: { src: string | undefined
   const player = useAudioPlayer(src)
   return (
     <>
-      <audio ref={player.audioRef} preload="metadata" src={src} style={{ display: 'none' }} />
+      <audio key={player.analyzable ? 'analyzed' : 'direct'} ref={player.audioRef} preload="metadata" src={src} style={{ display: 'none' }} />
       <PlayerBar player={player} compact={compact} />
     </>
   )

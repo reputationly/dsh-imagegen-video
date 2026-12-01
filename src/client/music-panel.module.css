@@ -307,16 +307,20 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 }
 
 .hero {
+  position: relative;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-lg);
+  border-radius: var(--dsw-radius-xl);
   padding: 16px;
-  background: var(--dsw-alias-bg-layer-1);
+  background:
+    radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent), transparent 42%),
+    linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, transparent), transparent 52%),
+    var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   gap: 12px;
-  box-shadow: none;
+  box-shadow: var(--dsw-shadow-lv1);
 }
 .heroTitle { margin: 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
 .hero audio { width: 100%; height: 42px; flex: none; }
@@ -476,13 +480,14 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .player {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
 }
 .playButton {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: 0;
   display: inline-flex;
@@ -491,17 +496,45 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-inverted);
   cursor: pointer;
+  box-shadow: var(--dsw-shadow-lv1);
 }
-.playerCompact .playButton { width: 28px; height: 28px; }
+.playerCompact .playButton { width: 28px; height: 28px; box-shadow: none; }
+.playerSpectrum {
+  flex: 1 1 0;
+  min-width: 70px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 0 4px;
+  box-sizing: border-box;
+}
+.playerSpectrum span {
+  flex: 1 1 0;
+  max-width: 6px;
+  min-height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(to top, var(--dsw-alias-brand-primary), color-mix(in srgb, var(--dsw-alias-brand-primary) 52%, transparent));
+  opacity: 0.58;
+  transform-origin: center;
+  transition: height 90ms linear, opacity 160ms ease;
+}
+.playerSpectrum span[data-energy='true'] { opacity: 0.96; }
 .playButton:hover { filter: brightness(1.06); }
 .playerTrack {
   flex: 1;
   min-width: 0;
-  height: 20px;
+  height: 16px;
   display: flex;
   align-items: center;
   cursor: pointer;
   position: relative;
+}
+
+.player:not(.playerCompact) .playerTrack {
+  order: 10;
+  flex: 0 0 100%;
 }
 .playerTrack::before {
   content: '';
@@ -510,13 +543,13 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   right: 0;
   top: 50%;
   transform: translateY(-50%);
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
-  background: var(--dsw-alias-border-l2);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent);
 }
 .playerFill {
   position: relative;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
   background: var(--dsw-alias-brand-primary);
   pointer-events: none;
@@ -550,7 +583,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .lyricLineWrap { display: flex; flex-direction: column; }
 .lyricSection {
   margin-top: 8px;
-  font-size: 10px;
+  font-size: calc(var(--dsh-content-font-size, 14px) - 3px);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--dsw-alias-label-tertiary);
@@ -558,8 +591,8 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .lyricLine {
   padding: 2px 4px;
   margin: 0;
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: calc(var(--dsh-content-font-size, 14px) + 2px);
+  line-height: 1.72;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
@@ -568,12 +601,14 @@ button.lyricLine {
   background: none;
   cursor: pointer;
   font-family: inherit;
-  transition: color 160ms ease;
+  transition: color 160ms ease, font-size 160ms ease, text-shadow 160ms ease;
 }
 button.lyricLine:hover { color: var(--dsw-alias-brand-primary); }
 .lyricLineActive {
-  font-weight: 700;
+  font-size: calc(var(--dsh-content-font-size, 14px) + 5px);
+  font-weight: 750;
   color: var(--dsw-alias-brand-primary);
+  text-shadow: 0 0 18px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent);
 }
 .lyricTimingRow { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 0 2px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 .lyricTimingButton {

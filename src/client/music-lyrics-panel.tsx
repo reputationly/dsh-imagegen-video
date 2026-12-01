@@ -8,7 +8,7 @@
  * clicking a line seeks the song there.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import css from './music-panel.module.css'
 
 interface LyricLine {
@@ -54,19 +54,35 @@ export function LyricsPanel({ lyrics, timing, currentTime, onSeek }: {
     }
   }
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const [edgePadding, setEdgePadding] = useState(0)
+  useEffect(() => {
+    const box = scrollRef.current
+    if (box === null || !karaoke) return
+    const measure = (): void => { setEdgePadding(Math.max(24, box.clientHeight / 2)) }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => { observer.disconnect() }
+  }, [karaoke])
   useEffect(() => {
     if (active < 0) return
     const box = scrollRef.current
     const row = box?.querySelector<HTMLElement>(`[data-line-index="${active}"]`)
     if (box === null || row === undefined || row === null) return
-    // Move the active line toward the middle inside the panel's own scroll
-    // box; the page never follows it.
-    const top = row.offsetTop - box.clientHeight / 2 + row.clientHeight / 2
-    if (Math.abs(box.scrollTop - top) > row.clientHeight * 1.5) box.scrollTo({ top, behavior: 'smooth' })
+    // offsetTop is not anchored to this scroll box once wrappers participate in
+    // layout; measure in viewport coordinates instead, then translate back into
+    // scrollTop. The active line belongs at the panel's optical centre.
+    const rowBox = row.getBoundingClientRect()
+    const scrollBox = box.getBoundingClientRect()
+    const rowTopInContent = rowBox.top - scrollBox.top + box.scrollTop
+    const top = rowTopInContent - box.clientHeight / 2 + rowBox.height / 2
+    if (Math.abs(box.scrollTop - top) > rowBox.height * 0.75) box.scrollTo({ top, behavior: 'smooth' })
   }, [active])
   return (
     <div ref={scrollRef} className={css.lyricsScroll} data-music-lyrics-scroll="">
       <div className={css.lyricsInner}>
+        {karaoke ? <div aria-hidden="true" style={{ height: edgePadding, flex: 'none' }} /> : null}
         {lines.map((line, index) => (
           <div key={index} className={css.lyricLineWrap}>
             {index === 0 || lines[index - 1]?.section !== line.section
@@ -88,6 +104,7 @@ export function LyricsPanel({ lyrics, timing, currentTime, onSeek }: {
             )}
           </div>
         ))}
+        {karaoke ? <div aria-hidden="true" style={{ height: edgePadding, flex: 'none' }} /> : null}
       </div>
     </div>
   )
