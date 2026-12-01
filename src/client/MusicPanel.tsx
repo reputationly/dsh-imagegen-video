@@ -220,7 +220,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
       ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
       ...!precisionAllowed || tier === 'master' || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
-      ...!precisionAllowed || tier === 'master' || vocalLanguage.trim() === '' ? {} : { vocalLanguage: vocalLanguage.trim() },
+      ...(precisionAllowed || play === 'score') && tier !== 'master' && vocalLanguage.trim() !== '' ? { vocalLanguage: vocalLanguage.trim() } : {},
       ...numericInput(seed) === undefined ? {} : { seed: Math.trunc(numericInput(seed) ?? 0) },
       ...play === 'cover' && referenceAudio !== undefined ? { referenceAudio } : {},
       ...play === 'cover' && referenceAudioName !== '' ? { referenceAudioName } : {},
@@ -525,6 +525,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     setOriginalAbc(entry.scoreAbc)
     setPrompt(entry.prompt)
     setLyrics(entry.lyrics ?? '')
+    setVocalLanguage(normalizeVocalLanguage(entry.vocalLanguage ?? ''))
     setSeed(entry.seed === undefined ? '' : String(entry.seed))
     setError(null)
     setNotice(tt('music.scoreEditor.loaded'))
@@ -970,11 +971,14 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
 
           {selected !== undefined ? (
             <>
-              <div className={css.hero}>
+              <div className={css.hero} data-playing={player.playing ? 'true' : undefined}>
                 {selected.audios[0] !== undefined ? (
                   <>
                     <audio key={player.analyzable ? 'analyzed' : 'direct'} ref={player.audioRef} preload="metadata" src={selected.audios[0].url} style={{ display: 'none' }} />
-                    <div className={css.heroPlayer}><PlayerBar player={player} /></div>
+                    <div className={css.heroDisc} aria-hidden="true" />
+                    <div className={css.heroMain}>
+                      <div className={css.heroPlayer}><PlayerBar player={player} /></div>
+                    </div>
                   </>
                 ) : null}
                 <div className={css.heroActions}>

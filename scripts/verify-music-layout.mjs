@@ -185,11 +185,12 @@ const MEASURE = `(() => {
   const audio = workspace.querySelector('audio')
   const hero = byClass('hero')
   const playerBar = workspace.querySelector('[data-music-player]')
+  const expectAudio = typeof EXPECT_AUDIO === 'undefined' || EXPECT_AUDIO
   if (hero === null) {
     failures.push('no hero card found')
-  } else if (playerBar === null) {
+  } else if (expectAudio && playerBar === null) {
     failures.push('no player bar rendered for a selected entry that has audio')
-  } else {
+  } else if (playerBar !== null) {
     const heroBox = rect(hero)
     const barBox = rect(playerBar)
     if (barBox.height === 0) failures.push('player bar has zero height')
@@ -209,13 +210,24 @@ const MEASURE = `(() => {
     if (playButton === null) failures.push('player bar has no play button')
     else if (!inside(rect(playButton), heroBox)) failures.push('play button escapes the hero card')
     void audio
+  }
+  if (hero !== null) {
     // Everything the hero contains must be inside it: shrunk-below-content
     // children painting over the next row is exactly the reported overlap.
     for (const child of hero.querySelectorAll('*')) {
       const box = rect(child)
       if (box.width === 0 && box.height === 0) continue
-      if (!inside(box, heroBox)) {
+      if (!inside(box, rect(hero))) {
         failures.push('hero child escapes the hero card: ' + describe(child))
+      }
+    }
+    if (typeof EXPECT_EMPTY !== 'undefined' && EXPECT_EMPTY) {
+      const title = byClass('heroTitle')
+      if (title === null) {
+        failures.push('empty hero has no title')
+      } else {
+        const titleBox = rect(title)
+        if (titleBox.width < 96) failures.push('empty hero title is squeezed to ' + Math.round(titleBox.width) + 'px wide')
       }
     }
   }
@@ -295,8 +307,9 @@ const MEASURE = `(() => {
 })()`
 
 const CASES = [
-  { name: 'selected', query: 'case=selected' },
-  { name: 'bgm', query: 'case=bgm' },
+  { name: 'selected', query: 'case=selected', expectAudio: true },
+  { name: 'bgm', query: 'case=bgm', expectAudio: true },
+  { name: 'empty', query: 'case=empty', expectAudio: false },
 ]
 const VIEWPORTS = [
   { name: '860x450', width: 860, height: 450 },
@@ -333,12 +346,12 @@ try {
         }
         await waitFor('document.readyState === "complete"', 'the page to load')
         await waitFor('document.querySelector("[data-music-workspace]") !== null', 'the music workspace')
-        await waitFor('document.querySelector("[data-music-workspace] audio") !== null', 'the audio player')
+        if (fixture.expectAudio) await waitFor('document.querySelector("[data-music-workspace] audio") !== null', 'the audio player')
         // Fonts and the audio element's own layout need a beat after mount.
         await waitFor('document.fonts.status === "loaded"', 'fonts')
         await new Promise(resolve => setTimeout(resolve, 300))
 
-        const result = await page.evaluate(`var EXPECT_RICH = ${fixture.name === 'selected'};\n` + MEASURE)
+        const result = await page.evaluate(`var EXPECT_RICH = ${fixture.name === 'selected'}; var EXPECT_AUDIO = ${fixture.expectAudio}; var EXPECT_EMPTY = ${fixture.name === 'empty'};\n` + MEASURE)
         const shot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
         const file = join(OUT_DIR, `${fixture.name}-${viewport.name}.png`)
         if (typeof shot.result?.data === 'string') writeFileSync(file, Buffer.from(shot.result.data, 'base64'))

@@ -34,11 +34,11 @@ export interface LyricAlignment {
 const DIGITS: Record<string, string> = { '0': '零', '1': '一', '2': '二', '3': '三', '4': '四', '5': '五', '6': '六', '7': '七', '8': '八', '9': '九' }
 
 function normalizeChar(c: string): string {
-  return DIGITS[c] ?? (c === '两' ? '二' : c)
+  return (DIGITS[c] ?? (c === '两' ? '二' : c)).toLowerCase()
 }
 
 function isLyricChar(c: string): boolean {
-  return /[\p{Script=Han}A-Za-z0-9]/u.test(c)
+  return /[\p{L}\p{N}]/u.test(c)
 }
 
 /** Lyric text lines in order, section tags excluded — the same rows the panel renders. */

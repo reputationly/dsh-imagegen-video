@@ -720,3 +720,176 @@ button.lyricLine:hover { color: var(--dsw-alias-brand-primary); }
   .composer, .stage { overflow: visible; }
   .composerScroll, .stageColumn { overflow: visible; flex: none; }
 }
+
+/* Studio visual pass: layered native-token surfaces, a vinyl-like now-playing
+   object, capsule tabs and a softer karaoke focus. Rules stay at the end so
+   they refine the functional layout above without changing its geometry. */
+.workspace {
+  gap: 14px;
+  box-sizing: border-box;
+  padding: 12px;
+  background:
+    radial-gradient(circle at 78% -8%, color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent), transparent 34%),
+    radial-gradient(circle at -10% 100%, color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, transparent), transparent 36%),
+    var(--dsw-alias-background-primary);
+}
+
+.modeRail,
+.composer,
+.stage {
+  background: color-mix(in srgb, var(--dsw-alias-settings-card-fill) 92%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.modeRail {
+  padding: 6px;
+  gap: 5px;
+  box-shadow: none;
+}
+
+.modeButton {
+  flex-basis: 126px;
+  padding: 8px 12px;
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+.modeButton:hover:not(:disabled):not([data-active='true']) {
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 72%, transparent);
+}
+.modeButton[data-active='true'] {
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--dsw-alias-brand-primary) 15%, var(--dsw-alias-bg-layer-1)),
+    color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-1)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent);
+}
+
+.textarea,
+.input {
+  border-radius: var(--dsw-radius-lg);
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 88%, var(--dsw-alias-bg-layer-2));
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.textarea:focus,
+.input:focus {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
+}
+
+.submit {
+  box-shadow: var(--dsw-shadow-lv1), inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-inverted) 24%, transparent);
+  transition: filter 140ms ease, transform 140ms ease;
+}
+.submit:hover:not(:disabled) { filter: brightness(1.05); }
+.submit:active:not(:disabled) { transform: translateY(1px); }
+
+.hero {
+  padding: 14px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  background:
+    radial-gradient(circle at 8% 20%, color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent), transparent 38%),
+    linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, transparent), transparent 58%),
+    color-mix(in srgb, var(--dsw-alias-bg-layer-1) 92%, var(--dsw-alias-bg-layer-2));
+}
+.hero.emptyHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.heroMain { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.heroPlayer {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-border-l2));
+  border-radius: var(--dsw-radius-lg);
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 78%, transparent);
+}
+.heroDisc {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--dsw-alias-brand-primary);
+  background:
+    radial-gradient(circle, var(--dsw-alias-brand-primary) 0 15%, transparent 16%),
+    repeating-radial-gradient(circle, color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent) 0 1px, transparent 1px 6px),
+    radial-gradient(circle at 32% 26%, color-mix(in srgb, var(--dsw-alias-brand-primary) 42%, transparent), transparent 42%),
+    color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, var(--dsw-alias-bg-layer-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent), var(--dsw-shadow-lv1);
+}
+.hero[data-playing='true'] .heroDisc { animation: heroSpin 8s linear infinite; }
+@keyframes heroSpin { to { transform: rotate(360deg); } }
+
+.iconButton {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 82%, transparent);
+  transition: border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.iconButton:hover { transform: translateY(-1px); }
+
+.playerSpectrum span {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
+}
+.playerFill { position: relative; }
+.playerFill::after {
+  content: '';
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  transform: translateY(-50%);
+}
+
+button.lyricLine {
+  border-radius: 999px;
+  padding: 3px 13px;
+  transition: color 160ms ease, text-shadow 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.lyricLineActive {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+
+.tabList {
+  gap: 5px;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 42%, transparent);
+}
+.tab {
+  border-radius: 999px;
+  padding: 6px 13px;
+  border-bottom: 0;
+  margin-bottom: 0;
+  transition: background 140ms ease, color 140ms ease;
+}
+.tab:hover { background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 72%, transparent); }
+.tabActive {
+  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-1));
+  border-bottom-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent);
+}
+
+@media (max-width: 920px) {
+  .hero { grid-template-columns: minmax(0, 1fr) auto; }
+  .heroDisc { display: none; }
+}
+
+@media (max-width: 1100px) {
+  .modeButton { flex-basis: 96px; align-items: center; text-align: center; }
+  .modeHint { display: none; }
+}

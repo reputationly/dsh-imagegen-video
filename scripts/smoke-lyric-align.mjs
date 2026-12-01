@@ -92,6 +92,33 @@ const LYRICS = '[Verse]\n今天下午三点钟\n阳光洒在窗台上\n[Chorus]\
   })
 }
 
+// Japanese sung lyrics: kana are lyric characters too; filtering them out used
+// to leave only the few kanji, miss the 40% alignment threshold and disable karaoke.
+{
+  const japaneseLyrics = '[Verse]\n夜の風が街を抜ける\n涙を隠して歩く'
+  const japaneseLines = ['夜の風が街を抜ける', '涙を隠して歩く']
+  const alignment = alignLyrics(japaneseLyrics, heard(japaneseLines, { perChar: 0.18, gap: 1.4 }))
+  check('japanese kana align for karaoke', () => {
+    assert.equal(alignment.lines.length, 2)
+    assert.ok(alignment.matchedRatio > 0.9)
+    assert.ok(alignment.lines.every(line => line.matched))
+    assert.ok(alignment.lines[0].start < alignment.lines[1].start)
+  })
+}
+
+// The other lyric languages share the same path: Hangul and Cyrillic must not
+// be filtered into silence either, and latin matching is case-insensitive.
+{
+  const multilingualLyrics = '[Verse]\n밤하늘을 걸어가요\nИду сквозь городской свет\nHello City Lights'
+  const multilingualLines = ['밤하늘을 걸어가요', 'Иду сквозь городской свет', 'hello city lights']
+  const alignment = alignLyrics(multilingualLyrics, heard(multilingualLines, { perChar: 0.12, gap: 0.8 }))
+  check('korean cyrillic and latin lyrics align', () => {
+    assert.equal(alignment.lines.length, 3)
+    assert.ok(alignment.matchedRatio > 0.9)
+    assert.ok(alignment.lines.every(line => line.matched))
+  })
+}
+
 async function checkAsync(name, fn) {
   try { await fn(); results.push(['PASS', name]) } catch (error) { results.push(['FAIL', name, error.message]) }
 }

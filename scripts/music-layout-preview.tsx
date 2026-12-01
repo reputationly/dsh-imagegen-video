@@ -148,7 +148,7 @@ const secondEntry: MusicHistoryEntry = {
   scoreAbc: undefined,
   lyricTiming: undefined,
 }
-const musicHistory: MusicHistoryEntry[] = overrideEntries ?? (variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry, secondEntry])
+const musicHistory: MusicHistoryEntry[] = overrideEntries ?? (variant === 'empty' ? [] : variant === 'bgm' ? [bgmEntry, songEntry] : [songEntry, secondEntry])
 const musicTasks: MusicTask[] = variant === 'bgm' ? [runningTask] : []
 
 const api = {
