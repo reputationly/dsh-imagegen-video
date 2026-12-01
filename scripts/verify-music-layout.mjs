@@ -67,7 +67,20 @@ if (!existsSync(BUNDLE)) {
 
 /* ------------------------------------------------------------- page */
 
-const THEME = NODE_MODULES === null ? '' : themeCss(NODE_MODULES)
+const FALLBACK_THEME = `:root {
+  --dsw-alias-background-primary: #ffffff;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #f3f3f6;
+  --dsw-alias-label-primary: #17181d;
+  --dsw-alias-label-primary-inverted: #ffffff;
+  --dsw-alias-label-secondary: #4f535e;
+  --dsw-alias-label-tertiary: #777c89;
+  --dsw-alias-border-l2: #e5e6eb;
+  --dsw-alias-brand-primary: #6557e8;
+  --dsw-alias-button-primary-fill: #6557e8;
+  --dsw-shadow-lv1: 0 10px 28px rgba(18, 20, 38, 0.1);
+}`
+const THEME = NODE_MODULES === null ? FALLBACK_THEME : themeCss(NODE_MODULES)
 
 const PAGE = `<!doctype html>
 <html>
