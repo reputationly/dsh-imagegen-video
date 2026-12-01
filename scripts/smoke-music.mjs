@@ -231,13 +231,22 @@ await check('M5 a pending row restores as a resume request instead of paying twi
 })
 
 await check('M5b host-written lyrics are cleaned without deleting fenced content', async () => {
+  const prompts = []
   const runtime = new host.ImageGenerationRuntime(() => ({ channels: [], defaultChannelId: '' }), undefined, undefined, {
     available: () => true,
     label: () => 'chat-smoke',
-    complete: async () => '<think>hidden reasoning</think>```text\n[Verse]\n晚风吹过街口\n[Chorus]\n把今天唱完\n```',
+    complete: async request => {
+      prompts.push(request)
+      return '<think>hidden reasoning</think>```text\n[Verse]\n晚风吹过街口\n[Chorus]\n把今天唱完\n```'
+    },
   })
   const lyrics = await runtime.writeMusicLyrics({ topic: '下班路上的晚霞', language: '中文' })
   assert.equal(lyrics, '[Verse]\n晚风吹过街口\n[Chorus]\n把今天唱完')
+  await runtime.writeMusicLyrics({ topic: '演唱一首日文歌曲' })
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[0].system, /多语言歌词创作助手/)
+  assert.match(prompts[1].content, /自动判断；主题明确要求某种语言时必须使用该语言/)
+  assert.doesNotMatch(prompts[1].content, /语言：中文/, 'an automatic lyric request must not force Chinese')
 })
 
 await check('M5c retry only uses the backup plan when explicitly requested', async () => {
@@ -330,7 +339,8 @@ await check('M7 the music UI hides models and exposes the agreed creation flow',
   assert.equal(menu.includes('A.requestVideoBgm(node)'), true, 'the clip context menu starts the same score')
   assert.equal(nodeBody.includes("tt('canvas.videoBgm')"), true)
   assert.equal(menu.includes("tt('canvas.videoBgm')"), true)
-  assert.equal(panel.includes('<select'), false, 'the workbench must not grow a model dropdown')
+  assert.equal(panel.includes('VOCAL_LANGUAGES'), true, 'the only dropdown is the vocal-language control')
+  assert.equal((panel.match(/<select/g) ?? []).length, 1, 'no model dropdown may join the vocal-language select')
   assert.equal(panel.includes('LYRIC_SEGMENTS'), true)
   assert.equal(panel.includes('music.submit'), true)
   assert.equal(panel.includes('formatPriceCny'), false, 'the workbench never formats a price')

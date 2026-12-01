@@ -1147,7 +1147,13 @@ await check('M5 the music workbench still exposes no model picker or model name'
   await openWorkspace('音乐')
   await waitForSelector(view, '[data-music-workspace]')
   const panel = musicPanel()
-  assert.equal(panel.querySelector('select'), null, 'no model dropdown')
+  const songMode = [...panel.querySelectorAll('nav button')].find(button => (button.textContent ?? '').includes('写歌'))
+  assert.ok(songMode !== undefined, 'the music rail offers 写歌')
+  songMode.dispatchEvent(click())
+  await tick(100)
+  const selects = [...panel.querySelectorAll('select')]
+  assert.equal(selects.length, 1, 'the only dropdown is the vocal-language control')
+  assert.ok((selects[0]?.textContent ?? '').includes('日本語'), 'the vocal-language dropdown offers Japanese')
   assert.equal(/music2|ace-step|minimax-music3/i.test(panel.textContent ?? ''), false, 'no engine name reaches the user')
 })
 

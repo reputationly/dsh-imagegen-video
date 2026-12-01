@@ -299,7 +299,7 @@ export function MusicScoreView({ abc, showAbcText, onToggleAbcText, onEditScore,
       for (const el of host.current?.querySelectorAll('.score-sounding') ?? []) el.classList.remove('score-sounding')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abc])
+  }, [abc, showAbcText])
 
   return (
     <div className={css.scoreTab} data-music-score-panel="">

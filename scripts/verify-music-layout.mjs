@@ -455,6 +455,37 @@ try {
             await new Promise(resolve => setTimeout(resolve, 600))
             const scoreSvg = await snap(`document.querySelectorAll('[data-music-score] svg [class*="abcjs-note"], [data-music-score] svg [class*="note"]').length`)
             if (scoreSvg === 0) interaction.failures.push('switching to the score tab engraved no notes')
+
+            // --- ABC/notation toggle: text replaces the engraving AND the
+            // round trip re-engraves after the host is remounted.
+            await snap(`document.querySelector('[data-music-tabpanel] button[aria-pressed]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 300))
+            const abcTextVisible = await snap(`document.querySelector('[data-music-tabpanel] pre')?.textContent.includes('X:1')`)
+            if (abcTextVisible !== true) interaction.failures.push('clicking ABC text did not show the ABC source')
+            await snap(`document.querySelector('[data-music-tabpanel] button[aria-pressed]').click()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const scoreSvgRoundTrip = await snap(`document.querySelectorAll('[data-music-score] svg [class*="abcjs-note"], [data-music-score] svg [class*="note"]').length`)
+            if (scoreSvgRoundTrip === 0) interaction.failures.push('returning to notation left an empty engraving host')
+
+            // --- vocal language is a real choice and is passed to the lyric assistant.
+            await snap(`document.querySelector('details summary').click()`)
+            await new Promise(resolve => setTimeout(resolve, 200))
+            const languageOptionCount = await snap(`document.querySelectorAll('select')[0]?.querySelectorAll('option').length ?? 0`)
+            if (languageOptionCount !== 6) interaction.failures.push('vocal language select has ' + languageOptionCount + ' options, expected automatic + 5 languages')
+            await snap(`(() => {
+              const select = document.querySelector('select')
+              select.value = 'ja'
+              select.dispatchEvent(new Event('change', { bubbles: true }))
+              const promptBox = document.querySelector('#music-prompt')
+              const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+              setter.call(promptBox, '演唱一首日文歌曲')
+              promptBox.dispatchEvent(new Event('input', { bubbles: true }))
+            })()`)
+            await new Promise(resolve => setTimeout(resolve, 200))
+            await snap(`[...document.querySelectorAll('button')].find(button => button.textContent.includes('帮我写词')).click()`)
+            await new Promise(resolve => setTimeout(resolve, 500))
+            const lyricRequestLanguage = await snap(`window.__lastLyricRequest?.language`)
+            if (lyricRequestLanguage !== 'Japanese') interaction.failures.push('Japanese vocal language sent ' + String(lyricRequestLanguage) + ' to lyric assistant, expected Japanese')
             const panelGeom = await snap(`(() => {
               const panel = document.querySelector('[data-music-tabpanel]')
               const scroll = document.querySelector('[data-music-score]')

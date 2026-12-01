@@ -20,6 +20,18 @@ import { captureLyricChunks } from './music-lyric-capture.ts'
 import { MusicScoreView, type ScoreHandle } from './music-score.tsx'
 
 const POLL_INTERVAL_MS = 5_000
+const VOCAL_LANGUAGES = [
+  { value: 'zh', label: '中文', assistant: '中文' },
+  { value: 'en', label: 'English', assistant: 'English' },
+  { value: 'ja', label: '日本語', assistant: 'Japanese' },
+  { value: 'ko', label: '한국어', assistant: 'Korean' },
+  { value: 'ru', label: 'Русский', assistant: 'Russian' },
+] as const
+
+function assistantLanguage(value: string): string | undefined {
+  return VOCAL_LANGUAGES.find(language => language.value === value)?.assistant
+}
+
 const LYRIC_SEGMENTS = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'] as const
 
 function elapsedSeconds(task: MusicTaskSummary, now: number): number {
@@ -438,7 +450,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     setError(null)
     setNotice(null)
     try {
-      const answer = await api.musicWriteLyrics({ topic: prompt.trim(), style: prompt.trim(), language: vocalLanguage.trim() || '中文' })
+      const answer = await api.musicWriteLyrics({ topic: prompt.trim(), style: prompt.trim(), ...(assistantLanguage(vocalLanguage) === undefined ? {} : { language: assistantLanguage(vocalLanguage) }) })
       setLyrics(answer)
       if (announce) setNotice(tt('music.notice.lyricsReady'))
       return true
@@ -851,7 +863,10 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   </div>
                   <div className={css.field}>
                     <label className={css.label}>{tt('music.language')}</label>
-                    <input className={css.input} value={vocalLanguage} disabled={tier === 'master'} onChange={event => { setVocalLanguage(event.target.value) }} placeholder={tt('music.languagePlaceholder')} />
+                    <select className={css.input} value={vocalLanguage} disabled={tier === 'master'} onChange={event => { setVocalLanguage(event.target.value) }}>
+                      <option value="">{tt('music.language.auto')}</option>
+                      {VOCAL_LANGUAGES.map(language => <option key={language.value} value={language.value}>{language.label}</option>)}
+                    </select>
                   </div>
                 </>
               ) : null}
