@@ -340,6 +340,7 @@ await check('M7 the music UI hides models and exposes the agreed creation flow',
   assert.equal(nodeBody.includes("tt('canvas.videoBgm')"), true)
   assert.equal(menu.includes("tt('canvas.videoBgm')"), true)
   assert.equal(panel.includes('VOCAL_LANGUAGES'), true, 'the only dropdown is the vocal-language control')
+  assert.equal(panel.includes('setVocalLanguage(normalizeVocalLanguage(request.vocalLanguage'), true, 'restored legacy language names are normalized into select values')
   assert.equal((panel.match(/<select/g) ?? []).length, 1, 'no model dropdown may join the vocal-language select')
   assert.equal(panel.includes('LYRIC_SEGMENTS'), true)
   assert.equal(panel.includes('music.submit'), true)

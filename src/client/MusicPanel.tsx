@@ -28,8 +28,16 @@ const VOCAL_LANGUAGES = [
   { value: 'ru', label: 'Русский', assistant: 'Russian' },
 ] as const
 
+function normalizeVocalLanguage(value: string): string {
+  const trimmed = value.trim()
+  const lowered = trimmed.toLowerCase()
+  const legacy: Record<string, string> = { mandarin: 'zh', 'mandarin chinese': 'zh', chinese: 'zh', japanese: 'ja', korean: 'ko', russian: 'ru', english: 'en' }
+  const direct = VOCAL_LANGUAGES.find(language => language.value === lowered || language.label === trimmed)
+  return direct?.value ?? legacy[lowered] ?? trimmed
+}
+
 function assistantLanguage(value: string): string | undefined {
-  return VOCAL_LANGUAGES.find(language => language.value === value)?.assistant
+  return VOCAL_LANGUAGES.find(language => language.value === normalizeVocalLanguage(value))?.assistant
 }
 
 const LYRIC_SEGMENTS = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'] as const
@@ -616,7 +624,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     setExactDuration(request.durationMode !== 'flexible')
     setBpm(request.bpm === undefined ? '' : String(request.bpm))
     setKeyScale(request.keyScale ?? '')
-    setVocalLanguage(request.vocalLanguage ?? '')
+    setVocalLanguage(normalizeVocalLanguage(request.vocalLanguage ?? ''))
     setSeed(request.seed === undefined ? '' : String(request.seed))
     setCoverMode(request.coverMode ?? 'fast')
     setCoverStrength(request.coverStrength === undefined ? '0.8' : String(request.coverStrength))
