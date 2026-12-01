@@ -72,6 +72,8 @@ await check('M1 hidden routing picks one engine by intent and price, with no sil
   const standard = host.routeMusic({ play: 'song', tier: 'standard', prompt: '温柔中文流行', lyrics: '[Verse]\n晚风吹过' })
   assert.equal(standard.model, 'music2')
   assert.equal(standard.priceCny, 0.12)
+  const japaneseSong = host.routeMusic({ play: 'song', tier: 'standard', prompt: 'city pop', lyrics: '', vocalLanguage: 'ja' })
+  assert.equal(japaneseSong.model, 'music2', 'vocal language must not sacrifice the scored song route')
   const precise = host.routeMusic({ play: 'song', tier: 'standard', prompt: 'lofi', lyrics: '', durationSeconds: 30, durationMode: 'exact' })
   assert.equal(precise.model, 'ace-step')
   assert.equal(precise.priceCny, 0.8)
@@ -100,6 +102,7 @@ await check('M1 hidden routing picks one engine by intent and price, with no sil
   assert.equal(lowered.upstream, 'music2')
   assert.equal(lowered.priceCny, 0.12)
   assert.equal(lowered.bpm, undefined, 'fallback strips controls the cheaper route cannot honour')
+  assert.equal(host.alternateMusicRequest({ ...original, vocalLanguage: 'ja', upstream: 'ace-step' }).vocalLanguage, 'ja', 'the scored fallback keeps the requested vocal language')
 })
 
 await check('M2 provider bodies isolate the three inverted music contracts', async () => {
@@ -107,6 +110,9 @@ await check('M2 provider bodies isolate the three inverted music contracts', asy
   assert.equal(standard.model, 'music2')
   assert.equal(standard.prompt, 'indie pop')
   assert.equal(standard.metadata.lyrics, '[Verse]\n歌词')
+  const japaneseStandard = host.musicTaskBody({ play: 'song', tier: 'standard', prompt: 'city pop', lyrics: '[Verse]\n夜の風', vocalLanguage: 'ja' }, host.routeMusic({ play: 'song', tier: 'standard', prompt: 'city pop', lyrics: 'x', vocalLanguage: 'ja' }))
+  assert.equal(japaneseStandard.model, 'music2')
+  assert.match(japaneseStandard.prompt, /^Vocal language: Japanese\. city pop$/, 'YuE2 receives the sung language in the style instead of losing its score route')
   const preciseRequest = { play: 'song', tier: 'standard', prompt: 'lofi', lyrics: '', durationSeconds: 30, durationMode: 'exact', bpm: 90, keyScale: 'C major' }
   const precise = host.musicTaskBody(preciseRequest, host.routeMusic(preciseRequest))
   assert.equal(precise.model, 'ace-step')

@@ -51,7 +51,26 @@ export function wantsPreciseControl(request: MusicGenerateRequest): boolean {
   return (request.durationMode === 'exact' && typeof request.durationSeconds === 'number')
     || typeof request.bpm === 'number'
     || (request.keyScale ?? '').trim() !== ''
-    || (request.vocalLanguage ?? '').trim() !== ''
+}
+
+function vocalLanguageName(value: string | undefined): string | undefined {
+  const trimmed = value?.trim() ?? ''
+  if (trimmed === '') return undefined
+  const names: Record<string, string> = {
+    zh: 'Chinese', chinese: 'Chinese', mandarin: 'Chinese', 'mandarin chinese': 'Chinese', '中文': 'Chinese',
+    en: 'English', english: 'English',
+    ja: 'Japanese', japanese: 'Japanese', '日本語': 'Japanese',
+    ko: 'Korean', korean: 'Korean', '한국어': 'Korean',
+    ru: 'Russian', russian: 'Russian', 'Русский': 'Russian',
+  }
+  const lowered = trimmed.toLowerCase()
+  return Object.prototype.hasOwnProperty.call(names, lowered) ? names[lowered] : trimmed
+}
+
+function styleWithVocalLanguage(style: string, vocalLanguage: string | undefined): string {
+  const language = vocalLanguageName(vocalLanguage)
+  if (language === undefined) return style
+  return `Vocal language: ${language}.${style === '' ? '' : ` ${style}`}`
 }
 
 /** Choose the single internal engine for one request. No automatic fallback is performed. */
@@ -133,7 +152,6 @@ export function alternateMusicRequest(request: MusicGenerateRequest): MusicGener
     delete lowered.durationMode
     delete lowered.bpm
     delete lowered.keyScale
-    delete lowered.vocalLanguage
     return lowered
   }
   return undefined
@@ -263,7 +281,7 @@ export function musicTaskBody(request: MusicGenerateRequest, decision: MusicRout
   const score = request.play === 'score'
   return {
     model: decision.model,
-    prompt: style,
+    prompt: styleWithVocalLanguage(style, request.vocalLanguage),
     metadata: {
       task_type: cover ? 'cover' : 't2m',
       ...lyrics === '' ? {} : { lyrics },
