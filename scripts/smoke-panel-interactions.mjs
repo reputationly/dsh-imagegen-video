@@ -177,6 +177,7 @@ const musicState = {
       title: '晚风',
       play: 'song',
       prompt: '温柔中文流行',
+      vocalLanguage: 'ja',
       audios: [{ url: '/api/dsh-imagegen/music/file/entry-plain-0.mp3', mime: 'audio/mpeg', bytes: 16 }],
       scoreAbc: 'X:1\nT:Smoke\nM:4/4\nK:C\nC D E F|',
     },
@@ -1058,6 +1059,7 @@ await check('M2 改谱 and 改编 both carry the entry they continued from', asy
   const scoreSent = await submitMusic()
   assert.equal(scoreSent.play, 'score')
   assert.equal(scoreSent.sourceEntryId, 'entry-plain', '改谱 chains to the entry it loaded')
+  assert.equal(scoreSent.vocalLanguage, 'ja', '改谱重唱保留原作品的演唱语言')
 
   await openWorkspace('音乐')
   await selectMusicEntry('晚风')
