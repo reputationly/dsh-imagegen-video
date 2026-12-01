@@ -973,7 +973,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
               <div className={css.hero}>
                 {selected.audios[0] !== undefined ? (
                   <>
-                    <audio ref={player.audioRef} preload="metadata" src={selected.audios[0].url} style={{ display: 'none' }} />
+                    <audio key={player.analyzable ? 'analyzed' : 'direct'} ref={player.audioRef} preload="metadata" src={selected.audios[0].url} style={{ display: 'none' }} />
                     <div className={css.heroPlayer}><PlayerBar player={player} /></div>
                   </>
                 ) : null}

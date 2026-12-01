@@ -22,6 +22,7 @@ export interface AudioPlayer {
   pause: () => void
   seek: (seconds: number) => void
   spectrum: readonly number[]
+  analyzable: boolean
 }
 
 const SPECTRUM_BAR_COUNT = 24
@@ -40,6 +41,17 @@ function readSpectrum(analyser: AnalyserNode): number[] {
   })
 }
 
+function canAnalyzeAudio(src: string | undefined): boolean {
+  if (src === undefined) return false
+  if (src.startsWith('blob:') || src.startsWith('data:')) return true
+  try {
+    const url = new URL(src, window.location.href)
+    return url.protocol === window.location.protocol && url.host === window.location.host
+  } catch {
+    return false
+  }
+}
+
 function clampTime(value: number, duration: number | undefined): number {
   if (duration === undefined || !Number.isFinite(duration)) return Math.max(0, value)
   return Math.min(Math.max(0, value), duration)
@@ -50,6 +62,7 @@ function clampTime(value: number, duration: number | undefined): number {
  * player never keeps playing the previous entry underneath a new selection.
  */
 export function useAudioPlayer(src: string | undefined): AudioPlayer {
+  const analyzable = canAnalyzeAudio(src)
   const elementRef = useRef<HTMLAudioElement | null>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -153,7 +166,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
         elementRef.current.pause()
       }
       elementRef.current = element
-      if (element !== null && connectedElementRef.current !== element) {
+      if (element !== null && connectedElementRef.current !== element && analyzable) {
         try {
           const AudioContextConstructor = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
           if (AudioContextConstructor !== undefined) {
@@ -183,7 +196,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
           setCurrentTime(0)
         }
       }
-    }, []),
+    }, [analyzable]),
     playing,
     currentTime,
     duration,
@@ -192,6 +205,7 @@ export function useAudioPlayer(src: string | undefined): AudioPlayer {
     pause,
     seek,
     spectrum,
+    analyzable,
   }
 }
 
@@ -294,7 +308,7 @@ export function InlinePlayer({ src, compact = false }: { src: string | undefined
   const player = useAudioPlayer(src)
   return (
     <>
-      <audio ref={player.audioRef} preload="metadata" src={src} style={{ display: 'none' }} />
+      <audio key={player.analyzable ? 'analyzed' : 'direct'} ref={player.audioRef} preload="metadata" src={src} style={{ display: 'none' }} />
       <PlayerBar player={player} compact={compact} />
     </>
   )
