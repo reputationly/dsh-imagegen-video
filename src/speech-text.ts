@@ -72,7 +72,7 @@ export function chunkSpeechText(input: string, family: SpeechFamily): SpeechChun
       pendingTags = ''
       for (const piece of pieces) {
         sentence += piece
-        if (SENTENCE_END.test(piece) && piece.trim() !== '') {
+        if (SENTENCE_END.test(piece)) {
           if (sentence.trim() !== '') sentences.push(sentence.trim())
           sentence = ''
         }

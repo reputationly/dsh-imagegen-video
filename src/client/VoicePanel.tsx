@@ -108,6 +108,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   const [speed, setSpeed] = useState('')
   const [gainDb, setGainDb] = useState('')
   const [pitch, setPitch] = useState('')
+  const [collapseGuard, setCollapseGuard] = useState(true)
   const speakRef = useRef<HTMLTextAreaElement | null>(null)
 
   // 声音设计
@@ -121,6 +122,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   const [trimStart, setTrimStart] = useState('0')
   const [trimEnd, setTrimEnd] = useState('')
   const [refText, setRefText] = useState('')
+  const savedCloneVoiceRef = useRef<VoiceRecord | undefined>(undefined)
 
   // 音色库
   const [libraryFilter, setLibraryFilter] = useState('')
@@ -139,6 +141,9 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   const [lines, setLines] = useState<VoiceDramaLine[]>([])
   const [cast, setCast] = useState<Record<string, { voiceId: string; model: SpeechModel; presetId: string }>>({})
   const [lineBusy, setLineBusy] = useState<Record<string, boolean>>({})
+  const [previewing, setPreviewing] = useState(false)
+  const [previewUrl, setPreviewUrl] = useState('')
+  const previewObjectUrl = useRef('')
   const [exporting, setExporting] = useState(false)
 
   // 配到视频 picker
@@ -191,7 +196,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     setNotice(null)
     setBusy(true)
     try {
-      await api.voiceTaskSubmit(request)
+      await api.voiceTaskSubmit({ collapseGuard, ...request })
       setNotice(tt('voice.notice.submitted'))
       await refreshTasks()
     } catch (caught) {
@@ -199,7 +204,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     } finally {
       setBusy(false)
     }
-  }, [api, refreshTasks])
+  }, [api, refreshTasks, collapseGuard])
 
   const post = useMemo(() => ({
     ...numeric(speed) === undefined ? {} : { speed: numeric(speed) },
@@ -229,6 +234,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   const uploadCloneFile = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
     if (file.size > 20 * 1024 * 1024) { setError(tt('voice.error.cloneTooLarge')); return }
+    savedCloneVoiceRef.current = undefined
     setCloneAudio(await blobToDataUrl(file))
     setCloneFileName(file.name)
     if (cloneName.trim() === '') setCloneName(file.name.replace(/\.[^.]+$/, ''))
@@ -238,6 +244,12 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     if (cloneAudio === '') { setError(tt('voice.error.needCloneAudio')); return undefined
     }
     if (refText.trim() === '') { setError(tt('voice.error.needTranscript')); return undefined }
+    const saved = savedCloneVoiceRef.current
+    if (saved !== undefined) {
+      const current = await api.voiceList().catch(() => voices)
+      if (current.some(voice => voice.id === saved.id)) return saved
+      savedCloneVoiceRef.current = undefined
+    }
     setBusy(true)
     setError(null)
     try {
@@ -250,6 +262,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
         ...numeric(trimEnd) === undefined ? {} : { trimEnd: numeric(trimEnd) },
         tags: ['clone'],
       })
+      savedCloneVoiceRef.current = voice
       await refreshVoices()
       setNotice(tt('voice.notice.voiceSaved'))
       return voice
@@ -281,12 +294,12 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
       await refreshVoices()
       setNotice(tt('voice.notice.voiceSaved'))
       if (andPerform) {
-        await api.voiceTaskSubmit({ purpose: 'clone-test', model: 'tts3', text: entry.text, voiceId: voice.id, candidates: 1 })
+        await api.voiceTaskSubmit({ purpose: 'clone-test', model: 'tts3', text: entry.text, voiceId: voice.id, candidates: 1, collapseGuard })
         setNotice(tt('voice.notice.performSubmitted'))
         await refreshTasks()
       }
     } catch (caught) { setError(errorMessage(caught)) }
-  }, [api, refreshVoices, refreshTasks])
+  }, [api, refreshVoices, refreshTasks, collapseGuard])
 
   const loadProject = (id: string): void => {
     const project = projects.find(row => row.id === id)
@@ -363,6 +376,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
       await api.voiceTaskSubmit({
         purpose: 'drama-line',
         model,
+        collapseGuard,
         text: line.text,
         ...voiceId === '' ? {} : { voiceId },
         ...direction === undefined || direction === '' ? {} : { instructions: direction },
@@ -387,6 +401,20 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     return sum + chunks * SPEECH_PRICE_CNY[model]
   }, 0), [lines, cast])
 
+  const replacePreviewUrl = useCallback((url: string): void => {
+    if (previewObjectUrl.current !== '') URL.revokeObjectURL(previewObjectUrl.current)
+    previewObjectUrl.current = url
+    setPreviewUrl(url)
+  }, [])
+
+  useEffect(() => {
+    replacePreviewUrl('')
+  }, [lines, replacePreviewUrl])
+
+  useEffect(() => () => {
+    if (previewObjectUrl.current !== '') URL.revokeObjectURL(previewObjectUrl.current)
+  }, [])
+
   const saveProject = async (): Promise<void> => {
     try {
       const saved = await api.voiceProjectSave({ id: projectId, name: projectName, script, lines })
@@ -394,6 +422,15 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
       await refreshProjects()
       setNotice(tt('voice.notice.projectSaved'))
     } catch (caught) { setError(errorMessage(caught)) }
+  }
+
+  const previewDrama = async (): Promise<void> => {
+    setPreviewing(true)
+    setError(null)
+    try {
+      const blob = await api.voiceDramaPreview({ lines })
+      replacePreviewUrl(URL.createObjectURL(blob))
+    } catch (caught) { setError(errorMessage(caught)) } finally { setPreviewing(false) }
   }
 
   const exportDrama = async (): Promise<void> => {
@@ -523,6 +560,10 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
             </div>
             <div className={css.hint}>{tt('voice.post.hint')}</div>
           </details>
+          <label className={css.checkRow}>
+            <input type="checkbox" checked={collapseGuard} onChange={event => setCollapseGuard(event.target.checked)} />
+            <span>{tt('voice.collapseGuard')}</span>
+          </label>
           <div className={css.priceBox}>
             <div className={css.priceLine}>{tt('voice.price.final', { price: formatPriceCny(speakEstimate.price) })}</div>
             <div className={css.priceReason}>{tt('voice.price.quick', { price: formatPriceCny(quickEstimate.price) })}</div>
@@ -567,13 +608,13 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
             {cloneFileName !== '' ? <div className={css.referenceSummary} data-ready="true">{cloneFileName}</div> : null}
           </div>
           <div className={css.advancedGrid}>
-            <div className={css.field}><label className={css.label}>{tt('voice.field.trimStart')}</label><input className={css.input} value={trimStart} onChange={event => setTrimStart(event.target.value)} /></div>
-            <div className={css.field}><label className={css.label}>{tt('voice.field.trimEnd')}</label><input className={css.input} value={trimEnd} onChange={event => setTrimEnd(event.target.value)} placeholder={tt('voice.clone.trimEndPlaceholder')} /></div>
+            <div className={css.field}><label className={css.label}>{tt('voice.field.trimStart')}</label><input className={css.input} value={trimStart} onChange={event => { savedCloneVoiceRef.current = undefined; setTrimStart(event.target.value) }} /></div>
+            <div className={css.field}><label className={css.label}>{tt('voice.field.trimEnd')}</label><input className={css.input} value={trimEnd} onChange={event => { savedCloneVoiceRef.current = undefined; setTrimEnd(event.target.value) }} placeholder={tt('voice.clone.trimEndPlaceholder')} /></div>
           </div>
-          <div className={css.field}><label className={css.label}>{tt('voice.field.name')}</label><input className={css.input} value={cloneName} onChange={event => setCloneName(event.target.value)} /></div>
+          <div className={css.field}><label className={css.label}>{tt('voice.field.name')}</label><input className={css.input} value={cloneName} onChange={event => { savedCloneVoiceRef.current = undefined; setCloneName(event.target.value) }} /></div>
           <div className={css.field}>
             <label className={css.label}>{tt('voice.field.transcript')}</label>
-            <textarea className={css.textarea} value={refText} onChange={event => setRefText(event.target.value)} placeholder={tt('voice.clone.transcriptPlaceholder')} />
+            <textarea className={css.textarea} value={refText} onChange={event => { savedCloneVoiceRef.current = undefined; setRefText(event.target.value) }} placeholder={tt('voice.clone.transcriptPlaceholder')} />
             <div className={css.hint}>{tt('voice.clone.transcriptHint')}</div>
           </div>
           <div className={css.field}>
@@ -654,7 +695,11 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
               </div>
             })}
           </div>
-          <button type="button" className={css.primaryButton} disabled={exporting || !lines.some(line => line.takeId !== undefined)} onClick={() => { void exportDrama() }}>{exporting ? tt('voice.exporting') : tt('voice.action.exportDrama')}</button>
+          <div className={css.cardActions}>
+            <button type="button" className={css.smallButton} disabled={previewing || !lines.some(line => line.takeId !== undefined)} onClick={() => { void previewDrama() }}>{previewing ? tt('voice.previewing') : tt('voice.action.previewDrama')}</button>
+            <button type="button" className={css.primaryButton} disabled={exporting || !lines.some(line => line.takeId !== undefined)} onClick={() => { void exportDrama() }}>{exporting ? tt('voice.exporting') : tt('voice.action.exportDrama')}</button>
+          </div>
+          {previewUrl !== '' ? <audio controls preload="auto" src={previewUrl} className={css.player} /> : null}
         </> : null}
 
         {mode === 'library' ? <>

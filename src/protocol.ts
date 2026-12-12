@@ -367,6 +367,7 @@ export const VOICE_API = {
   projectsList: '/api/dsh-imagegen/voice/projects/list',
   projectsSave: '/api/dsh-imagegen/voice/projects/save',
   projectsRemove: '/api/dsh-imagegen/voice/projects/remove',
+  dramaPreview: '/api/dsh-imagegen/voice/drama/preview',
   dramaExport: '/api/dsh-imagegen/voice/drama/export',
 } as const
 

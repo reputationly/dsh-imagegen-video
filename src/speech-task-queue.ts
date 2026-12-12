@@ -2,18 +2,78 @@
 
 import { randomUUID } from 'node:crypto'
 import type { SpeechGenerateRequest, SpeechGenerateResult, SpeechTask, SpeechTaskSummary } from './protocol.ts'
+import type { PendingSpeechTask } from './voice-store.ts'
 
 const MAX_TERMINAL_TASKS = 100
+
+export interface SpeechQueueHooks {
+  readPending: () => Promise<PendingSpeechTask[]>
+  writePending: (entry: PendingSpeechTask) => Promise<void>
+  removePending: (localTaskId: string) => Promise<void>
+  recordFailure?: (input: { taskId: string; message: string; code: string }) => void
+}
 
 export class SpeechTaskQueue {
   private readonly tasks: SpeechTask[] = []
   private readonly controllers = new Map<string, AbortController>()
   private running = 0
 
+  private restoreOnce: Promise<{ restored: number; error?: string }> | undefined
+
   constructor(
     private readonly run: (request: SpeechGenerateRequest, signal: AbortSignal) => Promise<SpeechGenerateResult>,
     private readonly concurrency = 2,
+    private readonly hooks?: SpeechQueueHooks,
   ) {}
+
+  /**
+   * Restore tasks whose host process exited while their synchronous speech POST
+   * was in flight. There is no remote id to resume, so they become explicit
+   * possibly-charged unknown rows rather than disappearing or being repaid.
+   */
+  restorePending(): Promise<{ restored: number; error?: string }> {
+    this.restoreOnce ??= this.restorePendingOnce()
+    return this.restoreOnce
+  }
+
+  private async restorePendingOnce(): Promise<{ restored: number; error?: string }> {
+    if (this.hooks === undefined) return { restored: 0 }
+    let rows: PendingSpeechTask[]
+    try {
+      rows = await this.hooks.readPending()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.hooks.recordFailure?.({ taskId: '', message, code: 'speech-pending-read-failed' })
+      return { restored: 0, error: message }
+    }
+    let restored = 0
+    const cleanupIds: string[] = []
+    for (const row of rows) {
+      const existing = this.tasks.find(task => task.id === row.localTaskId)
+      // The first browser poll often happens while this very process still owns
+      // the task. That row is a live crash sentinel, not an orphan: deleting it
+      // here would silently remove the exact restart protection it represents.
+      if (existing !== undefined && (existing.status === 'queued' || existing.status === 'running')) continue
+      if (existing === undefined) {
+        this.tasks.unshift({
+          id: row.localTaskId,
+          request: { ...row.request },
+          status: 'unknown',
+          createdAt: row.createdAt,
+          finishedAt: Date.now(),
+          error: '宿主在语音合成进行中退出；结果未知，可能已扣费',
+        })
+        restored += 1
+      }
+      cleanupIds.push(row.localTaskId)
+    }
+    for (const localTaskId of cleanupIds) {
+      try { await this.hooks.removePending(localTaskId) } catch (error) {
+        this.hooks.recordFailure?.({ taskId: localTaskId, message: error instanceof Error ? error.message : String(error), code: 'speech-pending-cleanup-failed' })
+      }
+    }
+    return { restored }
+  }
 
   submit(request: SpeechGenerateRequest): SpeechTask {
     const task: SpeechTask = { id: randomUUID(), request: { ...request }, status: 'queued', createdAt: Date.now() }
@@ -55,6 +115,7 @@ export class SpeechTaskQueue {
       this.controllers.get(id)?.abort()
     }
     this.trimTerminal()
+    this.forgetPending(id)
     this.drain()
     return this.snapshot(task)
   }
@@ -85,12 +146,25 @@ export class SpeechTaskQueue {
     const controller = new AbortController()
     this.controllers.set(task.id, controller)
     try {
+      // Write the crash sentinel before the first chargeable POST. Speech is a
+      // synchronous endpoint with no upstream task id, so this row is the only
+      // evidence a later host process can use to avoid silent money loss.
+      if (this.hooks !== undefined) {
+        try {
+          await this.hooks.writePending({ localTaskId: task.id, createdAt: task.createdAt, request: { ...task.request } })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          this.hooks.recordFailure?.({ taskId: task.id, message, code: 'speech-pending-write-failed' })
+          throw new Error(`语音任务保护状态写入失败，未提交网关：${message}`)
+        }
+      }
       const result = await this.run(task.request, controller.signal)
       if (task.status === 'running') {
         task.status = 'completed'
         task.result = result
         task.finishedAt = Date.now()
       }
+      this.forgetPending(task.id)
     } catch (error) {
       if (task.status === 'running') {
         const unknown = error !== null && typeof error === 'object' && (error as { unknownOutcome?: unknown }).unknownOutcome === true
@@ -100,10 +174,18 @@ export class SpeechTaskQueue {
           : error instanceof Error ? error.message : String(error)
         task.finishedAt = Date.now()
       }
+      this.forgetPending(task.id)
     } finally {
       this.controllers.delete(task.id)
       this.trimTerminal()
     }
+  }
+
+  private forgetPending(localTaskId: string): void {
+    if (this.hooks === undefined) return
+    void this.hooks.removePending(localTaskId).catch(error => {
+      this.hooks?.recordFailure?.({ taskId: localTaskId, message: error instanceof Error ? error.message : String(error), code: 'speech-pending-cleanup-failed' })
+    })
   }
 
   private trimTerminal(): void {

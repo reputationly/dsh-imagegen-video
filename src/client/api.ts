@@ -374,6 +374,14 @@ export class ImageGenApi {
     return { entryId: body.entryId, video: body.video }
   }
 
+  /** Render the current locked takes to one audition mixdown. Binary on success, JSON on failure. */
+  async voiceDramaPreview(input: { lines: VoiceDramaProject['lines'] }): Promise<Blob> {
+    const response = await fetch(VOICE_API.dramaPreview, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    if ((response.headers.get('content-type') ?? '').includes('audio/')) return await response.blob()
+    await readEnvelope(response)
+    throw new ImageGenApiError('预览合成失败', 'voice-preview-failed')
+  }
+
   /** Download a drama export ZIP. The route answers binary on success and JSON on failure. */
   async voiceDramaExport(input: { name: string; lines: VoiceDramaProject['lines'] }): Promise<Blob> {
     const response = await fetch(VOICE_API.dramaExport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })

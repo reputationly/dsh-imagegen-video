@@ -30,6 +30,7 @@ function speechFilesRoot(): string { return path.join(speechRoot(), 'files') }
 function projectsRoot(): string { return path.join(root(), 'voice-projects') }
 function voicesIndexPath(): string { return path.join(voicesRoot(), 'index.json') }
 function speechIndexPath(): string { return path.join(speechRoot(), 'index.json') }
+function speechPendingPath(): string { return path.join(speechRoot(), 'pending-tasks.json') }
 function projectsIndexPath(): string { return path.join(projectsRoot(), 'index.json') }
 function packagedVoicesRoot(): string { return fileURLToPath(new URL('../assets/voices/', import.meta.url)) }
 
@@ -70,6 +71,40 @@ function isProject(value: unknown): value is VoiceDramaProject {
   if (value === null || typeof value !== 'object') return false
   const row = value as Record<string, unknown>
   return typeof row.id === 'string' && typeof row.name === 'string' && Array.isArray(row.lines)
+}
+
+
+/** One speech task that had entered the paid synchronous gateway call when written. */
+export interface PendingSpeechTask {
+  localTaskId: string
+  createdAt: number
+  request: SpeechGenerateRequest
+}
+
+function isPendingSpeechTask(value: unknown): value is PendingSpeechTask {
+  if (value === null || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  return typeof row.localTaskId === 'string' && typeof row.createdAt === 'number' && row.request !== null && typeof row.request === 'object'
+}
+
+/** Rows left behind by a host process that exited during a paid speech request. */
+export async function readPendingSpeechTasks(): Promise<PendingSpeechTask[]> {
+  return readJsonRows(speechPendingPath(), 'tasks', isPendingSpeechTask)
+}
+
+export async function writePendingSpeechTask(entry: PendingSpeechTask): Promise<void> {
+  await mutate(async () => {
+    const current = await readPendingSpeechTasks()
+    await writeJsonRows(speechPendingPath(), 'tasks', [entry, ...current.filter(row => row.localTaskId !== entry.localTaskId)])
+  })
+}
+
+export async function removePendingSpeechTask(localTaskId: string): Promise<void> {
+  await mutate(async () => {
+    const current = await readPendingSpeechTasks()
+    const kept = current.filter(row => row.localTaskId !== localTaskId)
+    if (kept.length !== current.length) await writeJsonRows(speechPendingPath(), 'tasks', kept)
+  })
 }
 
 interface BuiltinManifestRow {

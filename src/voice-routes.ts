@@ -226,6 +226,24 @@ async function resolveTake(takeId: string): Promise<{ file: { path: string; size
     : { file: found, entryId, candidate, ...audio.duration === undefined ? {} : { duration: audio.duration } }
 }
 
+async function prepareDramaRender(lines: VoiceDramaProject['lines']): Promise<{
+  resolved: Map<string, { file: { path: string; size: number; mime: string }; duration: number }>
+  timeline: ReturnType<typeof computeDramaTimeline>
+}> {
+  const resolved = new Map<string, { file: { path: string; size: number; mime: string }; duration: number }>()
+  const durations = new Map<string, number>()
+  for (const line of lines) {
+    if (line.takeId === undefined) continue
+    const take = await resolveTake(line.takeId)
+    if (take === undefined) continue
+    const duration = take.duration ?? await probeAudioDuration(take.file.path) ?? 0
+    if (duration <= 0) continue
+    resolved.set(line.id, { file: take.file, duration })
+    durations.set(line.id, duration)
+  }
+  return { resolved, timeline: computeDramaTimeline(lines, durations) }
+}
+
 export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
   const bgm = deps.bgm ?? createClipBgmMixer()
   const canvas = deps.canvas
@@ -297,6 +315,7 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
       kind: 'exact', path: VOICE_API.list,
       handler: async (req, res) => {
         if (!guard(req, res, 'POST', deps.bindHost)) return
+        if (deps.runtime !== undefined) await deps.runtime.speechQueue.restorePending()
         json(res, { ok: true, tasks: deps.runtime?.speechQueue.summaries() ?? [] })
       },
     },
@@ -531,6 +550,43 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
       },
     },
     {
+      kind: 'exact', path: VOICE_API.dramaPreview,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST', deps.bindHost)) return
+        const body = await readJsonBody(req)
+        const lines = parseDramaLines(body?.lines)
+        if (lines.length === 0) { json(res, { ok: false, code: 'bad-request', message: '请先准备至少一行已生成台词' }); return }
+        try {
+          const { resolved, timeline } = await prepareDramaRender(lines)
+          if (timeline.rows.length === 0) { json(res, { ok: false, code: 'voice-takes-missing', message: '没有可试听的已生成台词；请为每行选择候选音频' }); return }
+          const dir = await voiceTempDir()
+          try {
+            const mediaLines = timeline.rows.map(row => ({
+              role: row.line.role,
+              text: row.line.text,
+              file: resolved.get(row.line.id)!.file.path,
+              start: row.start,
+              duration: row.duration,
+              ...row.line.takeId === undefined ? {} : { takeId: row.line.takeId },
+            }))
+            const mixPath = `${dir}/preview.wav`
+            await renderDramaMix(mediaLines, mixPath)
+            const bytes = await fs.readFile(mixPath)
+            res.writeHead(200, {
+              'content-type': 'audio/wav',
+              'content-length': bytes.byteLength,
+              'cache-control': 'no-store',
+            })
+            res.end(bytes)
+          } finally {
+            await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+          }
+        } catch (error) {
+          json(res, { ok: false, code: 'voice-preview-failed', message: messageOf(error) })
+        }
+      },
+    },
+    {
       kind: 'exact', path: VOICE_API.dramaExport,
       handler: async (req, res) => {
         if (!guard(req, res, 'POST', deps.bindHost)) return
@@ -539,18 +595,7 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
         const lines = parseDramaLines(body?.lines)
         if (lines.length === 0) { json(res, { ok: false, code: 'bad-request', message: '请先准备至少一行已生成台词' }); return }
         try {
-          const resolved = new Map<string, { file: { path: string; size: number; mime: string }; duration: number }>()
-          const durations = new Map<string, number>()
-          for (const line of lines) {
-            if (line.takeId === undefined) continue
-            const take = await resolveTake(line.takeId)
-            if (take === undefined) continue
-            const duration = take.duration ?? await probeAudioDuration(take.file.path) ?? 0
-            if (duration <= 0) continue
-            resolved.set(line.id, { file: take.file, duration })
-            durations.set(line.id, duration)
-          }
-          const timeline = computeDramaTimeline(lines, durations)
+          const { resolved, timeline } = await prepareDramaRender(lines)
           if (timeline.rows.length === 0) { json(res, { ok: false, code: 'voice-takes-missing', message: '没有可导出的已生成台词；请为每行选择候选音频' }); return }
           const dir = await voiceTempDir()
           try {

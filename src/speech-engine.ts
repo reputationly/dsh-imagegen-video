@@ -12,7 +12,7 @@ import type { SpeechGenerateRequest, SpeechModel } from './protocol.ts'
 import { recordDiagnostic, networkErrorFields } from './diagnostics-store.ts'
 import { measureVolume, probeAudioDuration, speechCollapsed, voiceTempDir } from './voice-media.ts'
 import { shapeSpeechChunk } from './speech-text.ts'
-import { SPEECH_MODEL_FAMILY } from './speech-model-catalog.ts'
+import { SPEECH_MODEL_FAMILY, type SpeechCatalogEntry } from './speech-model-catalog.ts'
 
 export interface SpeechUpstreamConfig {
   apiUrl: string
@@ -253,6 +253,35 @@ export async function synthesizeSpeech(
     throw new SpeechGenError('语音合成没有完成', 'not-run')
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+
+/** Fetch `/v1/ov/capabilities` speech rows with the same credential used for synthesis. */
+export async function listSpeechGatewayCapabilities(upstream: SpeechUpstreamConfig, signal?: AbortSignal): Promise<SpeechCatalogEntry[]> {
+  const url = joinUrl(upstream.apiUrl, '/ov/capabilities')
+  const abort = makeAbort(signal, 30_000)
+  try {
+    const response = await fetch(url, {
+      headers: upstream.apiKey.trim() === '' ? {} : { authorization: `Bearer ${upstream.apiKey}` },
+      signal: abort.signal,
+    })
+    const text = await response.text()
+    if (!response.ok) throw new SpeechGenError(gatewayMessage(text, `HTTP ${response.status}`), `http-${response.status}`, { status: response.status })
+    const parsed = JSON.parse(text) as { capabilities?: unknown }
+    const rows = Array.isArray(parsed.capabilities) ? parsed.capabilities : []
+    return rows.flatMap(row => {
+      if (row === null || typeof row !== 'object') return []
+      const value = row as { model?: unknown; operation?: unknown }
+      return typeof value.model === 'string'
+        ? [{ model: value.model, ...typeof value.operation === 'string' ? { operation: value.operation } : {} }]
+        : []
+    })
+  } catch (error) {
+    if (error instanceof SpeechGenError) throw error
+    throw new SpeechGenError(error instanceof Error ? error.message : String(error), 'network')
+  } finally {
+    abort.cancel()
   }
 }
 

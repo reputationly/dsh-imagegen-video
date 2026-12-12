@@ -37,6 +37,9 @@ await check('V1 chunker keeps tags attached, respects family limits, and strips 
   assert.equal(chunks[0].text.startsWith('[愤怒]第一句'), true)
   assert(chunks.every(chunk => [...chunk.text].length <= 60))
   assert.equal(chunks.some(chunk => chunk.paragraphAfter), true)
+  const newlineFirst = '春'.repeat(55)
+  const newlineChunks = host.chunkSpeechText(`${newlineFirst}\n${'秋'.repeat(20)}`, 'drama')
+  assert.equal(newlineChunks[0].text, newlineFirst, 'a newline is a packing boundary before the drama hard split')
   const breeze = host.mapSpeechTags('[笑]可以。[愤怒]不可以。[咳嗽]保留。', 'breeze')
   assert.equal(breeze.text.includes('[愤怒]'), false)
   assert.equal(breeze.text.includes('[笑]'), true)
@@ -201,6 +204,34 @@ await check('V8 queue cancellation and unknown outcomes are never silently resub
   const before = runs
   assert.equal(queue.retry(first.id), undefined)
   assert.equal(runs, before, 'unknown outcomes are never auto-resubmitted')
+
+  const hooks = {
+    readPending: host.readPendingSpeechTasks,
+    writePending: host.writePendingSpeechTask,
+    removePending: host.removePendingSpeechTask,
+  }
+  let finishRun
+  const persistentQueue = new host.SpeechTaskQueue(() => new Promise(resolve => { finishRun = resolve }), 1, hooks)
+  const finished = persistentQueue.submit({ purpose: 'speak', model: 'tts3', text: '正常结束', candidates: 1 })
+  for (let i = 0; i < 100 && (await host.readPendingSpeechTasks()).length === 0; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await host.readPendingSpeechTasks()).length, 1)
+  const earlyRestore = await persistentQueue.restorePending()
+  assert.equal(earlyRestore.restored, 0, 'a live in-process task is not mistaken for a crashed one')
+  assert.equal((await host.readPendingSpeechTasks()).length, 1, 'the live crash sentinel survives the first queue poll')
+  finishRun({ audios: [], model: 'tts3', priceCny: 0.3 })
+  for (let i = 0; i < 100 && persistentQueue.get(finished.id)?.status !== 'completed'; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(persistentQueue.get(finished.id)?.status, 'completed')
+  for (let i = 0; i < 100 && (await host.readPendingSpeechTasks()).length !== 0; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(await host.readPendingSpeechTasks(), [])
+
+  await host.writePendingSpeechTask({ localTaskId: 'orphaned-speech-task', createdAt: 123, request: { purpose: 'speak', model: 'tts3', text: '宿主退出前正在合成', candidates: 1 } })
+  const afterRestart = new host.SpeechTaskQueue(async () => ({ audios: [], model: 'tts3', priceCny: 0.3 }), 1, hooks)
+  const restored = await afterRestart.restorePending()
+  assert.equal(restored.restored, 1)
+  const orphan = afterRestart.get('orphaned-speech-task')
+  assert.equal(orphan.status, 'unknown')
+  assert.match(orphan.error, /结果未知，可能已扣费/)
+  assert.deepEqual(await host.readPendingSpeechTasks(), [])
 })
 
 await check('V9 packaged builtin voices have licensed origins, exact transcripts and normalized 3–15s wav assets', async () => {

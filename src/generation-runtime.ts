@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { generateImage, ImageGenError, type UpstreamConfig } from './engine.ts'
 import { generateVideo, VideoGenError } from './video-engine.ts'
 import { generateMusic, MusicGenError } from './music-engine.ts'
-import { listSpeechGatewayModels, SpeechGenError, synthesizeSpeech } from './speech-engine.ts'
+import { listSpeechGatewayCapabilities, listSpeechGatewayModels, SpeechGenError, synthesizeSpeech } from './speech-engine.ts'
 import { executionMusicDecision, validateMusicIntent } from './music-model-catalog.ts'
 import { estimateSpeechPrice, speechAvailability, speechModelInfos, validateSpeechRequestShape, SPEECH_MODEL_FAMILY } from './speech-model-catalog.ts'
 import { chunkSpeechText, shapeSpeechChunk } from './speech-text.ts'
@@ -21,7 +21,7 @@ import { applyPlan, adoptPlan, planVideo, requirePrompt, VideoPlanError, type Ch
 import { describeVideoModel } from './video-model-catalog.ts'
 import { appendVideoHistory } from './video-store.ts'
 import { appendMusicHistory, readPendingMusicTasks, removePendingMusicTask, writePendingMusicTask } from './music-store.ts'
-import { appendSpeechHistory, voiceReferenceDataUri } from './voice-store.ts'
+import { appendSpeechHistory, readPendingSpeechTasks, removePendingSpeechTask, voiceReferenceDataUri, writePendingSpeechTask } from './voice-store.ts'
 import { concatSpeechFiles, probeAudioDuration, processSpeechFile, voiceTempDir } from './voice-media.ts'
 import { findTool } from './video-tools.ts'
 import { appendHistory } from './history-store.ts'
@@ -137,7 +137,24 @@ export class ImageGenerationRuntime {
         })
       },
     })
-    this.speechQueue = new SpeechTaskQueue((request, signal) => this.runSpeech(request, signal), 2)
+    this.speechQueue = new SpeechTaskQueue((request, signal) => this.runSpeech(request, signal), 2, {
+      readPending: readPendingSpeechTasks,
+      writePending: writePendingSpeechTask,
+      removePending: removePendingSpeechTask,
+      recordFailure: input => {
+        recordDiagnostic({
+          phase: 'speech-submit',
+          channel: 'speech-queue',
+          model: '',
+          mode: 'speech',
+          url: 'local/speech-queue',
+          method: 'LOCAL',
+          failureCode: input.code,
+          message: input.message,
+          hadAuth: false,
+        })
+      },
+    })
   }
 
   /**
@@ -242,11 +259,15 @@ export class ImageGenerationRuntime {
     if (!refresh && this.speechModelsCache !== undefined && this.speechModelsCache.key === key && Date.now() - this.speechModelsCache.at < 5 * 60_000) {
       return this.speechModelsCache.models
     }
-    const ids = await listSpeechGatewayModels(upstream)
-    // The production capability catalog has no speech rows; the union helper is
-    // still used so future generate_speech rows count immediately when a host
-    // supplies them through this path.
-    const availability = speechAvailability([], ids)
+    // `/v1/models` is the authoritative source on the production gateway. The
+    // capability catalog is queried in parallel because the availability contract
+    // is a union: a future generate_speech row must count even when /v1/models
+    // does not republish it. A catalog failure must not hide working speech ids.
+    const [ids, catalogEntries] = await Promise.all([
+      listSpeechGatewayModels(upstream),
+      listSpeechGatewayCapabilities(upstream).catch(() => []),
+    ])
+    const availability = speechAvailability(catalogEntries, ids)
     const models = speechModelInfos(availability)
     this.speechModelsCache = { at: Date.now(), key, models }
     return models
