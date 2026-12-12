@@ -471,7 +471,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   white-space: nowrap;
 }
 .menuItem:hover, .menuItemDanger:hover { background: var(--dsw-alias-bg-layer-2); }
-.menuItemDanger { color: var(--dsw-alias-label-danger, #c03535); }
+.menuItemDanger { color: var(--dsw-alias-state-error-primary, #c03535); }
 
 .modeButton:focus-visible,
 .segmentChip:focus-visible,
@@ -632,7 +632,7 @@ button.lyricLine:hover { color: var(--dsw-alias-brand-primary); }
   font-family: inherit;
   color: var(--dsw-alias-brand-primary);
 }
-.lyricTimingButton:hover { background: var(--dsw-alias-fill-secondary); }
+.lyricTimingButton:hover { background: var(--dsw-alias-interactive-bg-hover); }
 
 /* The engraved score: toolbar above, staves fill the tab and scroll inside. */
 .scoreTab { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
@@ -743,7 +743,7 @@ button.lyricLine:hover { color: var(--dsw-alias-brand-primary); }
   background:
     radial-gradient(circle at 78% -8%, color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent), transparent 34%),
     radial-gradient(circle at -10% 100%, color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, transparent), transparent 36%),
-    var(--dsw-alias-background-primary);
+    var(--dsw-alias-bg-layer-1);
 }
 
 .modeRail,
