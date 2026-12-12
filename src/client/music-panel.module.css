@@ -893,3 +893,65 @@ button.lyricLine {
   .modeButton { flex-basis: 96px; align-items: center; text-align: center; }
   .modeHint { display: none; }
 }
+
+/* Voice workspace uses the same visual language, with voice as a top-level sibling. */
+:global([data-workspace='voice']) {
+  display: flex;
+  height: 100%;
+}
+
+:global([data-workspace='voice']) > :not([data-voice-workspace]) {
+  display: none !important;
+}
+
+.stageHeader {
+  padding: 15px 16px 10px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.stageTitle { margin: 0; font-size: 15px; }
+.stageScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.stage { display: flex; flex-direction: column; overflow: hidden; }
+
+.primaryButton {
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  padding: 10px 14px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+  font-weight: 700;
+  cursor: pointer;
+}
+.primaryButton:disabled { opacity: 0.55; cursor: wait; }
+
+.cardActions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+.player { width: 100%; height: 32px; min-width: 180px; }
+
+.resultCard,
+.taskList {
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.resultTitle { margin: 0; font-size: 14px; line-height: 1.35; }
+.historyTitleRow { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.historyTime { font-size: 10px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.taskRow { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 12px; }
+.emptyState { margin: auto; text-align: center; display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
+.emptyTitle { font-size: 16px; font-weight: 750; }
+.mixBar {
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: var(--dsw-alias-bg-layer-1);
+}

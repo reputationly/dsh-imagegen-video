@@ -1,0 +1,711 @@
+/**
+ * Voice workbench: offline dubbing, voice design, cloning, multi-role drama,
+ * and the reusable voice library.
+ *
+ * The panel names prices and model behaviour explicitly, but never hides the
+ * two engine ids behind a routing abstraction: tts2 and tts3 have genuinely
+ * different creation workflows and the user is expected to combine them.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ImageGenApi } from './api.ts'
+import { errorMessage, tt } from './helpers.ts'
+import type { MusicVideoTarget, SpeechGenerateRequest, SpeechHistoryEntry, SpeechModel, SpeechModelInfo, SpeechTaskSummary, VideoHistoryEntry, VoiceDramaLine, VoiceRecord } from '../protocol.ts'
+import { SPEECH_PRICE_CNY, SPEECH_MODEL_FAMILY } from '../speech-model-catalog.ts'
+import { formatPriceCny } from '../music-model-catalog.ts'
+import { chunkSpeechText, parseVoiceScript, parseVoiceSrt } from '../speech-text.ts'
+import css from './music-panel.module.css'
+
+const POLL_INTERVAL_MS = 4_000
+const QUICK_CHIPS = ['voice.design.chip.youngFemale', 'voice.design.chip.matureMale', 'voice.design.chip.warmNarrator', 'voice.design.chip.energeticChild', 'voice.design.chip.calmDocumentary', 'voice.design.chip.ancientDrama'] as const
+const TAGS = ['笑', '咳嗽', '清嗓子', '叹气', '耳语', '愤怒', '悲伤', '惊讶'] as const
+const PODCAST_TEMPLATE = '主持人：欢迎来到今天的双人播客，我们聊聊 AI 配音创作。\n嘉宾：[笑]这个话题我期待很久了。\n\n主持人：先用最简单的例子说明，什么样的声音适合旁白。\n嘉宾：我认为关键是稳定、清晰，并且情绪不过度夸张。\n主持人：那角色对白呢？\n嘉宾：角色对白需要更鲜明的音色差异，听众才能立刻分辨。\n\n主持人：最后给新手一个建议吧。\n嘉宾：先克隆或设计一个参考音色，再逐句生成、逐句锁定。'
+
+type VoiceMode = 'speak' | 'design' | 'clone' | 'drama' | 'library'
+
+interface VoicePanelProps {
+  api: ImageGenApi
+  active?: boolean
+  onAddTakeToCanvas?: (takeId: string) => void
+  videoHistory?: VideoHistoryEntry[]
+  onVideoProduced?: (video: { url: string; mime: string; duration?: number; canvasId?: string; title?: string }) => void
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => { resolve(String(reader.result ?? '')) }
+    reader.onerror = () => { reject(reader.error ?? new Error('read failed')) }
+    reader.readAsDataURL(blob)
+  })
+}
+
+function takeId(entryId: string, candidate: number): string {
+  return `${entryId}:${candidate}`
+}
+
+function numeric(value: string): number | undefined {
+  if (value.trim() === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function estimateFor(text: string, model: SpeechModel, candidates: number): { chunks: number; price: number } {
+  const chunks = chunkSpeechText(text, SPEECH_MODEL_FAMILY[model]).length
+  return { chunks, price: Number((chunks * candidates * SPEECH_PRICE_CNY[model]).toFixed(2)) }
+}
+
+function statusLabel(status: SpeechTaskSummary['status']): string {
+  if (status === 'queued') return tt('voice.status.queued')
+  if (status === 'running') return tt('voice.status.running')
+  if (status === 'completed') return tt('voice.status.completed')
+  if (status === 'cancelled') return tt('voice.status.cancelled')
+  if (status === 'unknown') return tt('voice.status.unknown')
+  return tt('voice.status.failed')
+}
+
+function sourceLabel(source: VoiceRecord['source']): string {
+  if (source === 'builtin') return tt('voice.source.builtin')
+  if (source === 'design') return tt('voice.source.design')
+  if (source === 'clone') return tt('voice.source.clone')
+  return tt('voice.source.take')
+}
+
+function insertAtCursor(area: HTMLTextAreaElement | null, value: string, setter: (next: string) => void, current: string): void {
+  if (area === null) { setter(current + value); return }
+  const start = area.selectionStart ?? current.length
+  const end = area.selectionEnd ?? current.length
+  setter(current.slice(0, start) + value + current.slice(end))
+}
+
+function fileVideoTarget(video: VideoHistoryEntry): MusicVideoTarget | undefined {
+  const file = video.videos[0]
+  if (file === undefined) return undefined
+  return {
+    url: file.url,
+    ...file.mime === undefined ? {} : { mime: file.mime },
+    ...file.duration === undefined ? {} : { durationSeconds: file.duration },
+    title: video.prompt.slice(0, 60),
+  }
+}
+
+export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory = [], onVideoProduced }: VoicePanelProps) {
+  const [mode, setMode] = useState<VoiceMode>('speak')
+  const [models, setModels] = useState<SpeechModelInfo[]>([])
+  const [voices, setVoices] = useState<VoiceRecord[]>([])
+  const [tasks, setTasks] = useState<SpeechTaskSummary[]>([])
+  const [history, setHistory] = useState<SpeechHistoryEntry[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  // 配音
+  const [speakText, setSpeakText] = useState('')
+  const [speakVoiceId, setSpeakVoiceId] = useState('')
+  const [speakPresetId, setSpeakPresetId] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [candidates, setCandidates] = useState(3)
+  const [speed, setSpeed] = useState('')
+  const [gainDb, setGainDb] = useState('')
+  const [pitch, setPitch] = useState('')
+  const speakRef = useRef<HTMLTextAreaElement | null>(null)
+
+  // 声音设计
+  const [designDescription, setDesignDescription] = useState('')
+  const [trialLine, setTrialLine] = useState(tt('voice.design.trialDefault'))
+
+  // 声音克隆
+  const [cloneName, setCloneName] = useState('')
+  const [cloneAudio, setCloneAudio] = useState('')
+  const [cloneFileName, setCloneFileName] = useState('')
+  const [trimStart, setTrimStart] = useState('0')
+  const [trimEnd, setTrimEnd] = useState('')
+  const [refText, setRefText] = useState('')
+
+  // 音色库
+  const [libraryFilter, setLibraryFilter] = useState('')
+  const [librarySource, setLibrarySource] = useState<'all' | VoiceRecord['source']>('all')
+  const [editingVoice, setEditingVoice] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editTags, setEditTags] = useState('')
+  const [editRefText, setEditRefText] = useState('')
+  const [presetDrafts, setPresetDrafts] = useState<Record<string, { name: string; direction: string }>>({})
+
+  // 多角色对白
+  const [projectId, setProjectId] = useState(() => `drama-${Date.now().toString(36)}`)
+  const [projectName, setProjectName] = useState(tt('voice.drama.defaultName'))
+  const [script, setScript] = useState('')
+  const [lines, setLines] = useState<VoiceDramaLine[]>([])
+  const [cast, setCast] = useState<Record<string, { voiceId: string; model: SpeechModel; presetId: string }>>({})
+  const [lineBusy, setLineBusy] = useState<Record<string, boolean>>({})
+  const [exporting, setExporting] = useState(false)
+
+  // 配到视频 picker
+  const [mixingTake, setMixingTake] = useState<string | null>(null)
+  const [mixVideoIndex, setMixVideoIndex] = useState('')
+  const [mixBusy, setMixBusy] = useState<'mix' | 'replace' | null>(null)
+
+  const refreshVoices = useCallback(async (): Promise<void> => {
+    try { setVoices(await api.voiceList()) } catch { /* library read is non-fatal */ }
+  }, [api])
+  const refreshHistory = useCallback(async (): Promise<void> => {
+    try { setHistory(await api.voiceHistoryList()) } catch { /* task polling still carries live state */ }
+  }, [api])
+  const refreshTasks = useCallback(async (): Promise<void> => {
+    try { setTasks(await api.voiceTaskList()) } catch { /* transient poll failure */ }
+  }, [api])
+
+  useEffect(() => {
+    if (!active) return
+    void refreshVoices()
+    void refreshHistory()
+    void refreshTasks()
+    void api.voiceModels().then(setModels).catch(() => { setModels([]) })
+  }, [active, api, refreshVoices, refreshHistory, refreshTasks])
+
+  const hasLive = tasks.some(task => task.status === 'queued' || task.status === 'running')
+  useEffect(() => {
+    if (!active || !hasLive) return
+    const timer = window.setInterval(() => {
+      void refreshTasks()
+      void refreshHistory()
+    }, POLL_INTERVAL_MS)
+    return () => { window.clearInterval(timer) }
+  }, [active, hasLive, refreshTasks, refreshHistory])
+
+  const speakVoice = voices.find(voice => voice.id === speakVoiceId)
+  const speakPreset = speakVoice?.presets.find(preset => preset.id === speakPresetId)
+  const effectiveInstruction = speakPreset?.direction ?? instructions
+  const speakEstimate = useMemo(() => estimateFor(speakText, 'tts3', candidates), [speakText, candidates])
+  const quickEstimate = useMemo(() => estimateFor(speakText, 'tts2', 1), [speakText])
+  const designEstimate = useMemo(() => estimateFor(trialLine, 'tts2', 3), [trialLine])
+  const cloneEstimate = useMemo(() => estimateFor(trialLine, 'tts3', 1), [trialLine])
+
+  const submitSpeech = useCallback(async (request: SpeechGenerateRequest): Promise<void> => {
+    setError(null)
+    setNotice(null)
+    setBusy(true)
+    try {
+      await api.voiceTaskSubmit(request)
+      setNotice(tt('voice.notice.submitted'))
+      await refreshTasks()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }, [api, refreshTasks])
+
+  const post = useMemo(() => ({
+    ...numeric(speed) === undefined ? {} : { speed: numeric(speed) },
+    ...numeric(gainDb) === undefined ? {} : { gainDb: numeric(gainDb) },
+    ...numeric(pitch) === undefined ? {} : { pitchSemitones: numeric(pitch) },
+  }), [speed, gainDb, pitch])
+
+  const submitSpeak = async (model: SpeechModel, quick = false): Promise<void> => {
+    if (speakText.trim() === '') { setError(tt('voice.error.needText')); return }
+    await submitSpeech({
+      purpose: 'speak',
+      model,
+      text: speakText,
+      ...speakVoiceId === '' ? {} : { voiceId: speakVoiceId },
+      ...effectiveInstruction.trim() === '' ? {} : { instructions: effectiveInstruction },
+      candidates: quick ? 1 : candidates,
+      post,
+    })
+  }
+
+  const submitDesign = async (): Promise<void> => {
+    if (designDescription.trim() === '') { setError(tt('voice.error.needDesign')); return }
+    if (trialLine.trim() === '') { setError(tt('voice.error.needTrial')); return }
+    await submitSpeech({ purpose: 'design', model: 'tts2', text: trialLine, instructions: designDescription, candidates: 3 })
+  }
+
+  const uploadCloneFile = async (file: File | undefined): Promise<void> => {
+    if (file === undefined) return
+    if (file.size > 20 * 1024 * 1024) { setError(tt('voice.error.cloneTooLarge')); return }
+    setCloneAudio(await blobToDataUrl(file))
+    setCloneFileName(file.name)
+    if (cloneName.trim() === '') setCloneName(file.name.replace(/\.[^.]+$/, ''))
+  }
+
+  const saveClone = async (): Promise<VoiceRecord | undefined> => {
+    if (cloneAudio === '') { setError(tt('voice.error.needCloneAudio')); return undefined
+    }
+    if (refText.trim() === '') { setError(tt('voice.error.needTranscript')); return undefined }
+    setBusy(true)
+    setError(null)
+    try {
+      const voice = await api.voiceCreate({
+        mode: 'upload',
+        name: cloneName,
+        refText,
+        audioDataUrl: cloneAudio,
+        trimStart: numeric(trimStart) ?? 0,
+        ...numeric(trimEnd) === undefined ? {} : { trimEnd: numeric(trimEnd) },
+        tags: ['clone'],
+      })
+      await refreshVoices()
+      setNotice(tt('voice.notice.voiceSaved'))
+      return voice
+    } catch (caught) {
+      setError(errorMessage(caught))
+      return undefined
+    } finally { setBusy(false) }
+  }
+
+  const testVoice = async (voiceId: string, model: SpeechModel): Promise<void> => {
+    await submitSpeech({ purpose: 'clone-test', model, text: trialLine || tt('voice.design.trialDefault'), voiceId, candidates: 1 })
+  }
+
+  const saveTakeAsVoice = useCallback(async (entry: SpeechHistoryEntry, candidate: number, andPerform = false): Promise<void> => {
+    const audio = entry.audios.find(row => row.candidate === candidate)
+    if (audio === undefined) return
+    const name = window.prompt(tt('voice.prompt.voiceName'), entry.title.slice(0, 24) || tt('voice.untitled'))
+    if (name === null || name.trim() === '') return
+    setError(null)
+    try {
+      const voice = await api.voiceCreate({
+        mode: 'take',
+        takeId: takeId(entry.id, candidate),
+        name,
+        refText: entry.text,
+        source: entry.purpose === 'design' ? 'design' : 'take',
+        ...entry.instructions === undefined ? {} : { designInstruction: entry.instructions },
+      })
+      await refreshVoices()
+      setNotice(tt('voice.notice.voiceSaved'))
+      if (andPerform) {
+        await api.voiceTaskSubmit({ purpose: 'clone-test', model: 'tts3', text: entry.text, voiceId: voice.id, candidates: 1 })
+        setNotice(tt('voice.notice.performSubmitted'))
+        await refreshTasks()
+      }
+    } catch (caught) { setError(errorMessage(caught)) }
+  }, [api, refreshVoices, refreshTasks])
+
+  const parseScript = useCallback((input = script): void => {
+    const parsed = parseVoiceScript(input)
+    setLines(parsed.map(line => ({ ...line, ...cast[line.role] !== undefined ? { voiceId: cast[line.role].voiceId, model: cast[line.role].model, presetId: cast[line.role].presetId } : {} })))
+  }, [script, cast])
+
+  const importScriptFile = async (file: File | undefined): Promise<void> => {
+    if (file === undefined) return
+    const text = await file.text()
+    if (/^WEBVTT|\d{2}:\d{2}:\d{2}[,.]\d+/m.test(text) && text.includes('-->')) {
+      const parsed = parseVoiceSrt(text)
+      const timed = parsed.lines
+      setScript(timed.map(line => `${line.role}：${line.text}`).join('\n'))
+      setLines(timed)
+      if (parsed.warnings.length > 0) setNotice(parsed.warnings.join(' '))
+    } else {
+      setScript(text)
+      const parsed = parseVoiceScript(text)
+      setLines(parsed)
+    }
+  }
+
+  const roles = useMemo(() => [...new Set(lines.map(line => line.role))], [lines])
+  useEffect(() => {
+    setCast(current => {
+      const next = { ...current }
+      for (const role of roles) {
+        if (next[role] === undefined) next[role] = { voiceId: '', model: role === '旁白' ? 'tts3' : 'tts3', presetId: '' }
+      }
+      return next
+    })
+  }, [roles])
+
+  const updateCasting = (role: string, patch: Partial<{ voiceId: string; model: SpeechModel; presetId: string }>): void => {
+    setCast(current => ({ ...current, [role]: { ...current[role] ?? { voiceId: '', model: 'tts3' as SpeechModel, presetId: '' }, ...patch } }))
+    setLines(current => current.map(line => line.role === role ? { ...line, ...patch } : line))
+  }
+
+  const generateLine = async (line: VoiceDramaLine): Promise<void> => {
+    if (line.locked === true) return
+    const roleCast = cast[line.role]
+    const model = line.model ?? roleCast?.model ?? 'tts3'
+    const voiceId = line.voiceId ?? roleCast?.voiceId ?? ''
+    const voice = voices.find(row => row.id === voiceId)
+    const preset = voice?.presets.find(row => row.id === (line.presetId ?? roleCast?.presetId))
+    const direction = line.direction ?? preset?.direction
+    setLineBusy(current => ({ ...current, [line.id]: true }))
+    try {
+      await api.voiceTaskSubmit({
+        purpose: 'drama-line',
+        model,
+        text: line.text,
+        ...voiceId === '' ? {} : { voiceId },
+        ...direction === undefined || direction === '' ? {} : { instructions: direction },
+        candidates: 1,
+        projectId,
+        lineId: line.id,
+        role: line.role,
+      })
+      await refreshTasks()
+    } catch (caught) { setError(errorMessage(caught)) } finally {
+      setLineBusy(current => ({ ...current, [line.id]: false }))
+    }
+  }
+
+  const chooseTake = (line: VoiceDramaLine, id: string): void => {
+    setLines(current => current.map(row => row.id === line.id ? { ...row, takeId: id, locked: true } : row))
+  }
+
+  const dramaCost = useMemo(() => lines.filter(line => line.locked !== true).reduce((sum, line) => {
+    const model = line.model ?? cast[line.role]?.model ?? 'tts3'
+    const chunks = chunkSpeechText(line.text, SPEECH_MODEL_FAMILY[model]).length
+    return sum + chunks * SPEECH_PRICE_CNY[model]
+  }, 0), [lines, cast])
+
+  const saveProject = async (): Promise<void> => {
+    try {
+      const saved = await api.voiceProjectSave({ id: projectId, name: projectName, script, lines })
+      setProjectId(saved.id)
+      setNotice(tt('voice.notice.projectSaved'))
+    } catch (caught) { setError(errorMessage(caught)) }
+  }
+
+  const exportDrama = async (): Promise<void> => {
+    setExporting(true)
+    setError(null)
+    try {
+      const blob = await api.voiceDramaExport({ name: projectName, lines })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `${projectName || 'voice-drama'}.zip`
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } catch (caught) { setError(errorMessage(caught)) } finally { setExporting(false) }
+  }
+
+  const startVoiceEdit = (voice: VoiceRecord): void => {
+    setEditingVoice(voice.id)
+    setEditName(voice.name)
+    setEditTags(voice.tags.join(', '))
+    setEditRefText(voice.refText)
+  }
+
+  const saveVoiceEdit = async (voice: VoiceRecord): Promise<void> => {
+    try {
+      const updated = await api.voiceUpdate(voice.id, { name: editName, tags: editTags.split(/[，,]/).map(tag => tag.trim()).filter(Boolean), refText: editRefText })
+      setVoices(await api.voiceList().catch(() => updated))
+      setEditingVoice(null)
+    } catch (caught) { setError(errorMessage(caught)) }
+  }
+
+  const addPreset = async (voice: VoiceRecord): Promise<void> => {
+    const draft = presetDrafts[voice.id]
+    if (draft === undefined || draft.name.trim() === '' || draft.direction.trim() === '') return
+    try {
+      const presets = [...voice.presets, { id: `preset-${Date.now().toString(36)}`, name: draft.name.trim(), direction: draft.direction.trim() }]
+      const updated = await api.voiceUpdate(voice.id, { presets })
+      setVoices(await api.voiceList().catch(() => updated))
+      setPresetDrafts(current => ({ ...current, [voice.id]: { name: '', direction: '' } }))
+    } catch (caught) { setError(errorMessage(caught)) }
+  }
+
+  const renderTake = (entry: SpeechHistoryEntry, audio: SpeechHistoryEntry['audios'][number]): React.JSX.Element => {
+    const id = takeId(entry.id, audio.candidate)
+    return <div key={id} className={css.historyCard}>
+      <div className={css.historyTitleRow}>
+        <div className={css.historyTitle}>{tt('voice.take.candidate', { count: audio.candidate })}</div>
+        <div className={css.historyTime}>{audio.duration === undefined ? '' : `${audio.duration.toFixed(1)}s`}</div>
+      </div>
+      <audio controls preload="none" src={audio.url} className={css.player} />
+      <div className={css.historyMeta}>{entry.model} · seed {audio.seed ?? entry.seed ?? '—'} · {tt('voice.take.chunks', { count: audio.chunks })}{audio.attempts !== undefined && audio.attempts > audio.chunks ? ` · ${tt('voice.take.retried', { count: audio.attempts })}` : ''}</div>
+      <div className={css.cardActions}>
+        <a className={css.smallButton} href={audio.url} download>{tt('voice.action.download')}</a>
+        <button type="button" className={css.smallButton} onClick={() => { void saveTakeAsVoice(entry, audio.candidate) }}>{tt('voice.action.saveVoice')}</button>
+        {entry.purpose === 'design' ? <button type="button" className={css.smallButton} onClick={() => { void saveTakeAsVoice(entry, audio.candidate, true) }}>{tt('voice.action.performTts3')}</button> : null}
+        {onAddTakeToCanvas !== undefined ? <button type="button" className={css.smallButton} onClick={() => onAddTakeToCanvas(id)}>{tt('voice.action.toCanvas')}</button> : null}
+        <button type="button" className={css.smallButton} onClick={() => { setMixingTake(id); setMixVideoIndex('') }}>{tt('voice.action.toVideo')}</button>
+      </div>
+    </div>
+  }
+
+  const modeItems: Array<{ key: VoiceMode; name: string; hint: string }> = [
+    { key: 'speak', name: tt('voice.mode.speak'), hint: tt('voice.mode.speakHint') },
+    { key: 'design', name: tt('voice.mode.design'), hint: tt('voice.mode.designHint') },
+    { key: 'clone', name: tt('voice.mode.clone'), hint: tt('voice.mode.cloneHint') },
+    { key: 'drama', name: tt('voice.mode.drama'), hint: tt('voice.mode.dramaHint') },
+    { key: 'library', name: tt('voice.mode.library'), hint: tt('voice.mode.libraryHint') },
+  ]
+
+  const relevantHistory = history.filter(entry => mode === 'design' ? entry.purpose === 'design' || entry.purpose === 'clone-test' : mode === 'drama' ? entry.purpose === 'drama-line' : entry.purpose !== 'drama-line')
+
+  return <div className={css.workspace} data-music-workspace="" data-voice-workspace="">
+    <aside className={css.modeRail}>
+      <h2 className={css.railTitle}>{tt('voice.nav')}</h2>
+      {modeItems.map(item => <button key={item.key} type="button" className={css.modeButton} data-active={mode === item.key} onClick={() => setMode(item.key)}>
+        <span className={css.modeName}>{item.name}</span>
+        <span className={css.modeHint}>{item.hint}</span>
+      </button>)}
+    </aside>
+
+    <section className={css.composer}>
+      <div className={css.composerScroll}>
+        {mode === 'speak' ? <>
+          <div className={css.titleBlock}>
+            <h2 className={css.title}>{tt('voice.speak.title')}</h2>
+            <p className={css.subtitle}>{tt('voice.speak.subtitle')}</p>
+          </div>
+          <div className={css.field}>
+            <div className={css.labelRow}><label className={css.label}>{tt('voice.field.text')}</label><span className={css.hint}>{tt('voice.price.estimate', { price: formatPriceCny(speakEstimate.price), chunks: speakEstimate.chunks, candidates })}</span></div>
+            <textarea ref={speakRef} className={`${css.textarea} ${css.lyricsBox}`} value={speakText} onChange={event => setSpeakText(event.target.value)} placeholder={tt('voice.speak.placeholder')} />
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.tags')}</label>
+            <div className={css.segmentRow}>{TAGS.map(tag => <button key={tag} type="button" className={css.segmentChip} onClick={() => insertAtCursor(speakRef.current, `[${tag}]`, setSpeakText, speakText)}>[{tag}]</button>)}</div>
+            <div className={css.hint}>{tt('voice.tags.hint')}</div>
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.voice')}</label>
+            <select className={css.input} value={speakVoiceId} onChange={event => { setSpeakVoiceId(event.target.value); setSpeakPresetId('') }}>
+              <option value="">{tt('voice.voice.none')}</option>
+              {voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name} · {sourceLabel(voice.source)}</option>)}
+            </select>
+            {speakVoiceId === '' ? <div className={css.warning}>{tt('voice.warning.randomTts3')}</div> : null}
+          </div>
+          {speakVoice !== undefined && speakVoice.presets.length > 0 ? <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.preset')}</label>
+            <select className={css.input} value={speakPresetId} onChange={event => setSpeakPresetId(event.target.value)}>
+              <option value="">{tt('voice.preset.none')}</option>
+              {speakVoice.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+            </select>
+          </div> : null}
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.direction')}</label>
+            <textarea className={css.textarea} value={effectiveInstruction} onChange={event => { setInstructions(event.target.value); setSpeakPresetId('') }} placeholder={tt('voice.direction.placeholder')} />
+            <div className={css.hint}>{tt('voice.direction.hint')}</div>
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.candidates')}</label>
+            <div className={css.segmentRow}>{[1, 2, 3, 4].map(count => <button key={count} type="button" className={css.segmentChip} data-active={candidates === count} onClick={() => setCandidates(count)}>{count}</button>)}</div>
+          </div>
+          <details className={css.advanced}>
+            <summary>{tt('voice.post.title')}</summary>
+            <div className={css.advancedGrid}>
+              <div className={css.field}><label className={css.label}>{tt('voice.post.speed')}</label><input className={css.input} value={speed} onChange={event => setSpeed(event.target.value)} placeholder="0.5–2" /></div>
+              <div className={css.field}><label className={css.label}>{tt('voice.post.gain')}</label><input className={css.input} value={gainDb} onChange={event => setGainDb(event.target.value)} placeholder="dB" /></div>
+              <div className={css.field}><label className={css.label}>{tt('voice.post.pitch')}</label><input className={css.input} value={pitch} onChange={event => setPitch(event.target.value)} placeholder={tt('voice.post.pitchPlaceholder')} /></div>
+            </div>
+            <div className={css.hint}>{tt('voice.post.hint')}</div>
+          </details>
+          <div className={css.priceBox}>
+            <div className={css.priceLine}>{tt('voice.price.final', { price: formatPriceCny(speakEstimate.price) })}</div>
+            <div className={css.priceReason}>{tt('voice.price.quick', { price: formatPriceCny(quickEstimate.price) })}</div>
+          </div>
+          <div className={css.cardActions}>
+            <button type="button" className={css.smallButton} disabled={busy} onClick={() => { void submitSpeak('tts2', true) }}>{tt('voice.action.quick')}</button>
+            <button type="button" className={css.primaryButton} disabled={busy} onClick={() => { void submitSpeak('tts3') }}>{busy ? tt('voice.submitting') : tt('voice.action.final', { price: formatPriceCny(speakEstimate.price) })}</button>
+          </div>
+        </> : null}
+
+        {mode === 'design' ? <>
+          <div className={css.titleBlock}>
+            <h2 className={css.title}>{tt('voice.design.title')}</h2>
+            <p className={css.subtitle}>{tt('voice.design.subtitle')}</p>
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.description')}</label>
+            <textarea className={`${css.textarea} ${css.promptBox}`} value={designDescription} onChange={event => setDesignDescription(event.target.value)} placeholder={tt('voice.design.placeholder')} />
+            <div className={css.segmentRow}>{QUICK_CHIPS.map(key => <button key={key} type="button" className={css.segmentChip} onClick={() => setDesignDescription(current => current === '' ? tt(key) : `${current}，${tt(key)}`)}>{tt(key)}</button>)}</div>
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.trial')}</label>
+            <textarea className={css.textarea} value={trialLine} onChange={event => setTrialLine(event.target.value)} />
+          </div>
+          <div className={css.priceBox}>
+            <div className={css.priceLine}>{tt('voice.price.design', { price: formatPriceCny(designEstimate.price) })}</div>
+            <div className={css.priceReason}>{tt('voice.design.priceHint')}</div>
+          </div>
+          <button type="button" className={css.primaryButton} disabled={busy} onClick={() => { void submitDesign() }}>{busy ? tt('voice.submitting') : tt('voice.action.design')}</button>
+          <div className={css.hint}>{tt('voice.design.comboHint')}</div>
+        </> : null}
+
+        {mode === 'clone' ? <>
+          <div className={css.titleBlock}>
+            <h2 className={css.title}>{tt('voice.clone.title')}</h2>
+            <p className={css.subtitle}>{tt('voice.clone.subtitle')}</p>
+          </div>
+          <div className={css.warning}>{tt('voice.clone.rules')}</div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.audio')}</label>
+            <input type="file" accept="audio/wav,audio/mpeg,audio/mp4,audio/flac,.wav,.mp3,.m4a,.flac" onChange={event => { void uploadCloneFile(event.target.files?.[0]) }} />
+            {cloneFileName !== '' ? <div className={css.referenceSummary} data-ready="true">{cloneFileName}</div> : null}
+          </div>
+          <div className={css.advancedGrid}>
+            <div className={css.field}><label className={css.label}>{tt('voice.field.trimStart')}</label><input className={css.input} value={trimStart} onChange={event => setTrimStart(event.target.value)} /></div>
+            <div className={css.field}><label className={css.label}>{tt('voice.field.trimEnd')}</label><input className={css.input} value={trimEnd} onChange={event => setTrimEnd(event.target.value)} placeholder={tt('voice.clone.trimEndPlaceholder')} /></div>
+          </div>
+          <div className={css.field}><label className={css.label}>{tt('voice.field.name')}</label><input className={css.input} value={cloneName} onChange={event => setCloneName(event.target.value)} /></div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.transcript')}</label>
+            <textarea className={css.textarea} value={refText} onChange={event => setRefText(event.target.value)} placeholder={tt('voice.clone.transcriptPlaceholder')} />
+            <div className={css.hint}>{tt('voice.clone.transcriptHint')}</div>
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.trial')}</label>
+            <textarea className={css.textarea} value={trialLine} onChange={event => setTrialLine(event.target.value)} />
+            <div className={css.hint}>{tt('voice.price.cloneTest', { price: formatPriceCny(cloneEstimate.price + estimateFor(trialLine, 'tts2', 1).price) })}</div>
+          </div>
+          <div className={css.cardActions}>
+            <button type="button" className={css.primaryButton} disabled={busy} onClick={() => { void saveClone() }}>{tt('voice.action.saveClone')}</button>
+            <button type="button" className={css.smallButton} disabled={busy} onClick={() => { void (async () => { const voice = await saveClone(); if (voice !== undefined) await testVoice(voice.id, 'tts2') })() }}>{tt('voice.action.testTts2')}</button>
+            <button type="button" className={css.smallButton} disabled={busy} onClick={() => { void (async () => { const voice = await saveClone(); if (voice !== undefined) await testVoice(voice.id, 'tts3') })() }}>{tt('voice.action.testTts3')}</button>
+          </div>
+        </> : null}
+
+        {mode === 'drama' ? <>
+          <div className={css.titleBlock}>
+            <h2 className={css.title}>{tt('voice.drama.title')}</h2>
+            <p className={css.subtitle}>{tt('voice.drama.subtitle')}</p>
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.projectName')}</label>
+            <input className={css.input} value={projectName} onChange={event => setProjectName(event.target.value)} />
+          </div>
+          <div className={css.field}>
+            <div className={css.labelRow}><label className={css.label}>{tt('voice.field.script')}</label><div className={css.cardActions}><input type="file" accept=".txt,.md,.srt" onChange={event => { void importScriptFile(event.target.files?.[0]) }} /><button type="button" className={css.linkButton} onClick={() => { setScript(PODCAST_TEMPLATE); setLines(parseVoiceScript(PODCAST_TEMPLATE)) }}>{tt('voice.action.podcastTemplate')}</button></div></div>
+            <textarea className={`${css.textarea} ${css.scoreBox}`} value={script} onChange={event => setScript(event.target.value)} placeholder={tt('voice.drama.scriptPlaceholder')} />
+            <div className={css.cardActions}><button type="button" className={css.smallButton} onClick={() => parseScript()}>{tt('voice.action.parseScript')}</button><button type="button" className={css.smallButton} onClick={() => { void saveProject() }}>{tt('voice.action.saveProject')}</button></div>
+          </div>
+          {roles.length > 0 ? <div className={css.field}>
+            <label className={css.label}>{tt('voice.drama.casting')}</label>
+            {roles.map(role => <div key={role} className={css.referenceSummary} data-ready="true">
+              <strong>{role}</strong>
+              <div className={css.advancedGrid}>
+                <select className={css.input} value={cast[role]?.voiceId ?? ''} onChange={event => updateCasting(role, { voiceId: event.target.value, presetId: '' })}>
+                  <option value="">{tt('voice.voice.none')}</option>
+                  {voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
+                </select>
+                <select className={css.input} value={cast[role]?.model ?? 'tts3'} onChange={event => updateCasting(role, { model: event.target.value === 'tts2' ? 'tts2' : 'tts3' })}>
+                  <option value="tts3">tts3 · Drama 3</option>
+                  <option value="tts2">tts2 · Breeze</option>
+                </select>
+              </div>
+              {(voices.find(voice => voice.id === cast[role]?.voiceId)?.presets.length ?? 0) > 0 ? <select className={css.input} value={cast[role]?.presetId ?? ''} onChange={event => updateCasting(role, { presetId: event.target.value })}>
+                <option value="">{tt('voice.preset.none')}</option>
+                {voices.find(voice => voice.id === cast[role]?.voiceId)?.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+              </select> : null}
+            </div>)}
+          </div> : null}
+          <div className={css.priceBox}><div className={css.priceLine}>{tt('voice.price.drama', { price: formatPriceCny(Number(dramaCost.toFixed(2))) })}</div><div className={css.priceReason}>{tt('voice.drama.priceHint')}</div></div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.drama.lines')}</label>
+            {lines.length === 0 ? <div className={css.hint}>{tt('voice.drama.empty')}</div> : lines.map(line => {
+              const entries = history.filter(entry => entry.lineId === line.id)
+              return <div key={line.id} className={css.referenceSummary} data-ready={line.locked === true}>
+                <div className={css.historyTitleRow}><strong>{line.role}</strong><span>{line.locked === true ? tt('voice.drama.locked') : ''}</span></div>
+                <div>{line.direction !== undefined ? `[${line.direction}] ` : ''}{line.text}</div>
+                <div className={css.cardActions}>
+                  <button type="button" className={css.smallButton} disabled={lineBusy[line.id] === true || line.locked === true} onClick={() => { void generateLine(line) }}>{line.locked === true ? tt('voice.drama.locked') : entries.length > 0 ? tt('voice.action.regenerate') : tt('voice.action.generateLine')}</button>
+                  {line.locked === true ? <button type="button" className={css.linkButton} onClick={() => setLines(current => current.map(row => row.id === line.id ? { ...row, locked: false, takeId: undefined } : row))}>{tt('voice.action.unlock')}</button> : null}
+                </div>
+                {entries.slice(0, 2).map(entry => entry.audios.map(audio => {
+                  const id = takeId(entry.id, audio.candidate)
+                  return <div key={id} className={css.cardActions}>
+                    <audio controls preload="none" src={audio.url} className={css.player} />
+                    <button type="button" className={css.smallButton} data-active={line.takeId === id} onClick={() => chooseTake(line, id)}>{line.takeId === id ? tt('voice.drama.chosen') : tt('voice.action.choose')}</button>
+                  </div>
+                }))}
+              </div>
+            })}
+          </div>
+          <button type="button" className={css.primaryButton} disabled={exporting || !lines.some(line => line.takeId !== undefined)} onClick={() => { void exportDrama() }}>{exporting ? tt('voice.exporting') : tt('voice.action.exportDrama')}</button>
+        </> : null}
+
+        {mode === 'library' ? <>
+          <div className={css.titleBlock}>
+            <h2 className={css.title}>{tt('voice.library.title')}</h2>
+            <p className={css.subtitle}>{tt('voice.library.subtitle')}</p>
+          </div>
+          <div className={css.advancedGrid}>
+            <input className={css.input} value={libraryFilter} onChange={event => setLibraryFilter(event.target.value)} placeholder={tt('voice.library.filter')} />
+            <select className={css.input} value={librarySource} onChange={event => setLibrarySource(event.target.value as 'all' | VoiceRecord['source'])}>
+              <option value="all">{tt('voice.source.all')}</option>
+              <option value="builtin">{tt('voice.source.builtin')}</option>
+              <option value="design">{tt('voice.source.design')}</option>
+              <option value="clone">{tt('voice.source.clone')}</option>
+              <option value="take">{tt('voice.source.take')}</option>
+            </select>
+          </div>
+          {voices.filter(voice => (librarySource === 'all' || voice.source === librarySource) && (libraryFilter.trim() === '' || `${voice.name} ${voice.tags.join(' ')}`.toLowerCase().includes(libraryFilter.trim().toLowerCase()))).map(voice => <div key={voice.id} className={css.referenceSummary} data-ready="true">
+            {editingVoice === voice.id ? <>
+              <input className={css.input} value={editName} onChange={event => setEditName(event.target.value)} />
+              <input className={css.input} value={editTags} onChange={event => setEditTags(event.target.value)} placeholder={tt('voice.library.tagsPlaceholder')} />
+              <textarea className={css.textarea} value={editRefText} onChange={event => setEditRefText(event.target.value)} />
+              <div className={css.cardActions}><button type="button" className={css.smallButton} onClick={() => { void saveVoiceEdit(voice) }}>{tt('voice.action.save')}</button><button type="button" className={css.linkButton} onClick={() => setEditingVoice(null)}>{tt('voice.action.cancelEdit')}</button></div>
+            </> : <>
+              <div className={css.historyTitleRow}><strong>{voice.name}</strong><span>{sourceLabel(voice.source)} · {voice.duration.toFixed(1)}s</span></div>
+              <audio controls preload="none" src={voice.url} className={css.player} />
+              <div className={css.historyMeta}>{voice.tags.join(' · ') || tt('voice.library.noTags')} · {voice.sampleRate / 1000}kHz</div>
+              <div className={css.hint}>{tt('voice.library.refText')}：{voice.refText}</div>
+              {voice.origin !== undefined ? <div className={css.hint}>{tt('voice.library.origin')}：{voice.origin.repo} · {voice.origin.license} · {voice.origin.commit.slice(0, 10)}</div> : null}
+              {voice.designInstruction !== undefined ? <div className={css.hint}>{tt('voice.library.designInstruction')}：{voice.designInstruction}</div> : null}
+              <div className={css.cardActions}>
+                {voice.source !== 'builtin' ? <button type="button" className={css.smallButton} onClick={() => startVoiceEdit(voice)}>{tt('voice.action.edit')}</button> : null}
+                {voice.source !== 'builtin' ? <button type="button" className={css.smallButton} onClick={() => { if (window.confirm(tt('voice.confirm.deleteVoice'))) void api.voiceRemove(voice.id).then(setVoices).catch(caught => setError(errorMessage(caught))) }}>{tt('voice.action.delete')}</button> : null}
+                <button type="button" className={css.smallButton} onClick={() => { void testVoice(voice.id, 'tts2') }}>{tt('voice.action.testTts2')}</button>
+                <button type="button" className={css.smallButton} onClick={() => { void testVoice(voice.id, 'tts3') }}>{tt('voice.action.testTts3')}</button>
+              </div>
+              <div className={css.field}>
+                <label className={css.label}>{tt('voice.library.presets')}</label>
+                {voice.presets.map(preset => <div key={preset.id} className={css.historyMeta}><strong>{preset.name}</strong> · {preset.direction}</div>)}
+                {voice.source !== 'builtin' ? <div className={css.advancedGrid}>
+                  <input className={css.input} value={presetDrafts[voice.id]?.name ?? ''} onChange={event => setPresetDrafts(current => ({ ...current, [voice.id]: { name: event.target.value, direction: current[voice.id]?.direction ?? '' } }))} placeholder={tt('voice.preset.name')} />
+                  <input className={css.input} value={presetDrafts[voice.id]?.direction ?? ''} onChange={event => setPresetDrafts(current => ({ ...current, [voice.id]: { name: current[voice.id]?.name ?? '', direction: event.target.value } }))} placeholder={tt('voice.preset.direction')} />
+                  <button type="button" className={css.smallButton} onClick={() => { void addPreset(voice) }}>{tt('voice.action.addPreset')}</button>
+                </div> : null}
+              </div>
+            </>}
+          </div>)}
+        </> : null}
+
+        {error !== null ? <div className={css.error}>{error}</div> : null}
+        {notice !== null ? <div className={css.notice}>{notice}</div> : null}
+      </div>
+    </section>
+
+    <section className={css.stage}>
+      <div className={css.stageHeader}>
+        <div><h2 className={css.stageTitle}>{tt('voice.results')}</h2><div className={css.hint}>{models.map(model => `${model.id}${model.available ? '' : ` (${tt('voice.model.unavailable')})`}`).join(' · ')}</div></div>
+      </div>
+      <div className={css.stageScroll}>
+        {tasks.length > 0 ? <div className={css.taskList}>{tasks.slice(0, 5).map(task => <div key={task.id} className={css.taskRow} data-status={task.status}>
+          <div><strong>{statusLabel(task.status)}</strong> · {task.request.model} · {task.request.text.slice(0, 34)}</div>
+          {task.error !== undefined ? <div className={css.hint}>{task.error}</div> : null}
+          {task.status === 'queued' || task.status === 'running' ? <button type="button" className={css.linkButton} onClick={() => { void api.voiceTaskCancel(task.id).then(refreshTasks).catch(caught => setError(errorMessage(caught))) }}>{tt('voice.action.cancelTask')}</button> : null}
+        </div>)}</div> : null}
+        {relevantHistory.length === 0 ? <div className={css.emptyState}><div className={css.emptyTitle}>{tt('voice.empty.title')}</div><div className={css.hint}>{tt('voice.empty.hint')}</div></div> : relevantHistory.slice(0, 12).map(entry => <article key={entry.id} className={css.resultCard}>
+          <div className={css.historyTitleRow}><h3 className={css.resultTitle}>{entry.title}</h3><span className={css.historyTime}>{new Date(entry.createdAt).toLocaleTimeString()}</span></div>
+          <div className={css.historyMeta}>{entry.model} · {formatPriceCny(entry.priceCny)} · {entry.voiceId !== undefined ? tt('voice.take.cloned') : tt('voice.take.noReference')}</div>
+          {entry.warnings?.map(warning => <div key={warning} className={css.warning}>{warning}</div>)}
+          {entry.audios.map(audio => renderTake(entry, audio))}
+        </article>)}
+      </div>
+      {mixingTake !== null ? <div className={css.mixBar}>
+        <div className={css.label}>{tt('voice.mix.title')}</div>
+        <select className={css.input} value={mixVideoIndex} onChange={event => setMixVideoIndex(event.target.value)}>
+          <option value="">{tt('voice.mix.choose')}</option>
+          {videoHistory.map((video, index) => <option key={video.id} value={String(index)}>{video.prompt.slice(0, 42)} · {new Date(video.createdAt).toLocaleDateString()}</option>)}
+        </select>
+        <div className={css.cardActions}>
+          {(['mix', 'replace'] as const).map(kind => <button key={kind} type="button" className={css.smallButton} disabled={mixVideoIndex === '' || mixBusy !== null} onClick={() => {
+            const video = videoHistory[Number(mixVideoIndex)]
+            const target = video === undefined ? undefined : fileVideoTarget(video)
+            if (target === undefined || mixingTake === null) return
+            setMixBusy(kind)
+            void api.voiceMixVideo(mixingTake, kind, target).then(result => {
+              onVideoProduced?.({ ...result.video, ...target.canvasId === undefined ? {} : { canvasId: target.canvasId }, title: tt('voice.mix.produced') })
+              setNotice(tt('voice.notice.mixed'))
+              setMixingTake(null)
+            }).catch(caught => setError(errorMessage(caught))).finally(() => setMixBusy(null))
+          }}>{kind === 'mix' ? tt('voice.mix.mix') : tt('voice.mix.replace')}</button>)}
+          <button type="button" className={css.linkButton} onClick={() => setMixingTake(null)}>{tt('voice.action.cancelEdit')}</button>
+        </div>
+      </div> : null}
+    </section>
+  </div>
+}

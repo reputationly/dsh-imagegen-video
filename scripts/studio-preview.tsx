@@ -24,7 +24,7 @@ import type { ImageGenApi } from '../src/client/api.ts'
 import type { ImageGenConfig, ImageGenScope } from '../src/client/settings-scope.ts'
 import { ImageGenPanel } from '../src/client/ImageGenPanel.tsx'
 import { tt } from '../src/client/helpers.ts'
-import type { CanvasDocument, GatewayCatalogSnapshot, GenerationTask, HistoryEntry, MusicGenerateRequest, MusicHistoryEntry, MusicTask, TemplateCase, TemplateSample } from '../src/protocol.ts'
+import type { CanvasAssetRef, CanvasDocument, GatewayCatalogSnapshot, GenerationTask, HistoryEntry, MusicGenerateRequest, MusicHistoryEntry, MusicTask, SpeechGenerateRequest, SpeechHistoryEntry, SpeechModelInfo, SpeechTask, SpeechTaskSummary, TemplateCase, TemplateSample, VoiceDramaProject, VoiceRecord } from '../src/protocol.ts'
 
 /** An inline SVG poster, so thumbnails paint something instead of a broken box. */
 function poster(hue: number, label: string): string {
@@ -142,6 +142,47 @@ function previewWavDataUri(seconds = 1): string {
 let musicHistory: MusicHistoryEntry[] = []
 let musicTasks: MusicTask[] = []
 let generationTasks: GenerationTask[] = []
+let speechHistory: SpeechHistoryEntry[] = []
+let speechTasks: SpeechTask[] = []
+
+const VOICE_MODELS: SpeechModelInfo[] = [
+  { id: 'tts2', family: 'breeze', label: 'Breeze TTS 2', available: true, sampleRate: 24_000, maxChars: 300, priceCny: 0.15, capabilities: { design: true, clone: true, direction: true, events: true, multiSpeaker: false } },
+  { id: 'tts3', family: 'drama', label: 'Drama 3', available: true, sampleRate: 44_100, maxChars: 60, priceCny: 0.3, capabilities: { design: false, clone: true, direction: true, events: true, multiSpeaker: true } },
+]
+
+const previewAudio = { url: previewWavDataUri(1.2), mime: 'audio/wav', bytes: 19_244, duration: 4.8, candidate: 1, seed: 620251, chunks: 1, attempts: 1, meanVolumeDb: -20.4 }
+const voiceLibrary: VoiceRecord[] = [
+  { id: 'spark-zh-male-announcer', name: '中文男声 · 醇厚播报', tags: ['中文', '男声', '播报'], source: 'builtin', refText: '吃燕窝就选燕之屋，本节目由26年专注高品质燕窝的燕之屋冠名播出。', file: 'prompt.wav', url: previewWavDataUri(1), duration: 9.953, sampleRate: 24_000, origin: { repo: 'SparkAudio/Spark-TTS', url: 'https://github.com/SparkAudio/Spark-TTS', commit: '2f1ea9082400547242641f5271b6f941c9f439d1', license: 'Apache-2.0', path: 'example/prompt_audio.wav' }, presets: [{ id: 'news', name: '新闻播报', direction: '稳重、清晰、语速适中' }], createdAt: 0, updatedAt: 0 },
+  { id: 'qwen-zh-female-news', name: '中文女声 · 新闻语速', tags: ['中文', '女声', '新闻'], source: 'builtin', refText: '甚至出现交易几乎停滞的情况。', file: 'prompt.wav', url: previewWavDataUri(1), duration: 4.204, sampleRate: 24_000, origin: { repo: 'QwenLM/Qwen3-TTS', url: 'https://github.com/QwenLM/Qwen3-TTS', commit: '022e286b98fbec7e1e916cb940cdf532cd9f488e', license: 'Apache-2.0', path: 'examples/test_model_12hz_base.py' }, presets: [], createdAt: 0, updatedAt: 0 },
+  { id: 'preview-designed-voice', name: '雨后旁白', tags: ['设计', '女声', '安静'], source: 'design', refText: '今晚的风很轻，我们慢慢把这件事说清楚。', file: 'preview.wav', url: previewWavDataUri(1), duration: 5.2, sampleRate: 24_000, designInstruction: '年轻女性，声音清亮而克制。', presets: [{ id: 'soft', name: '轻声旁白', direction: '音量放低，语速放慢，像在深夜里说话' }], createdAt: Date.now() - 1000 * 60 * 20, updatedAt: Date.now() - 1000 * 60 * 20 },
+]
+
+function completeSpeechTask(request: SpeechGenerateRequest): SpeechTask {
+  const now = Date.now()
+  const audios = Array.from({ length: Math.max(1, Math.min(4, Math.round(request.candidates ?? 1))) }, (_, index) => ({ ...previewAudio, candidate: index + 1, seed: (request.seed ?? 620251) + index }))
+  const entry: SpeechHistoryEntry = {
+    id: `preview-speech-${speechHistory.length + 1}`,
+    createdAt: now,
+    title: request.text.trim().slice(0, 32),
+    purpose: request.purpose,
+    model: request.model,
+    text: request.text,
+    voiceId: request.voiceId,
+    voiceName: voiceLibrary.find(row => row.id === request.voiceId)?.name,
+    priceCny: request.model === 'tts2' ? 0.15 : 0.3,
+    seed: request.seed,
+    chunkCount: 1,
+    candidates: audios.length,
+    audios,
+    projectId: request.projectId,
+    lineId: request.lineId,
+    role: request.role,
+  }
+  speechHistory = [entry, ...speechHistory]
+  const task: SpeechTask = { id: `preview-speech-task-${speechTasks.length + 1}`, request, status: 'completed', createdAt: now, startedAt: now, finishedAt: now, result: { audios, history: speechHistory, model: request.model, priceCny: entry.priceCny, chunkCount: 1 } }
+  speechTasks = [task, ...speechTasks]
+  return task
+}
 
 const GATEWAY_SNAPSHOT: GatewayCatalogSnapshot = {
   status: 'ready',
@@ -192,6 +233,26 @@ if (new URLSearchParams(window.location.search).get('music') === 'history') {
       priceCny: 3,
       audios: [masterAudio],
       upstreamTaskId: 'preview-upstream-2',
+    },
+  ]
+}
+
+if (new URLSearchParams(window.location.search).get('voice') === 'history') {
+  speechHistory = [
+    {
+      id: 'preview-voice-entry-1', createdAt: Date.now() - 1000 * 60 * 8, title: '今晚的风很轻', purpose: 'speak', model: 'tts3',
+      text: '今晚的风很轻，我们慢慢把这件事说清楚。', voiceId: 'preview-designed-voice', voiceName: '雨后旁白', channel: 'MaaS', priceCny: 0.3, seed: 620252,
+      chunkCount: 1, candidates: 3, audios: [1, 2, 3].map(candidate => ({ ...previewAudio, candidate, seed: 620252 + candidate })),
+    },
+    {
+      id: 'preview-voice-entry-2', createdAt: Date.now() - 1000 * 60 * 42, title: '声音设计试音', purpose: 'design', model: 'tts2',
+      text: '今晚的风很轻，我们慢慢把这件事说清楚。', instructions: '年轻女性，声音清亮而克制。', channel: 'MaaS', priceCny: 0.45, seed: 620251,
+      chunkCount: 1, candidates: 3, audios: [1, 2, 3].map(candidate => ({ ...previewAudio, candidate, seed: 620251 + candidate })),
+    },
+    {
+      id: 'preview-voice-entry-3', createdAt: Date.now() - 1000 * 60 * 65, title: '今天我们请来了声音设计师', purpose: 'drama-line', model: 'tts3',
+      text: '今天我们请来了声音设计师林舟，先跟大家打个招呼吧。', voiceId: 'spark-zh-male-announcer', voiceName: '中文男声 · 醇厚播报', channel: 'MaaS', priceCny: 0.3,
+      chunkCount: 1, candidates: 1, audios: [{ ...previewAudio, candidate: 1 }], projectId: 'preview-drama', lineId: 'line-2', role: '主持人',
     },
   ]
 }
@@ -268,7 +329,7 @@ const api = {
   galleryPurge: async () => EMPTY_GALLERY,
   galleryClear: async () => EMPTY_GALLERY,
   gallerySetTags: async () => EMPTY_GALLERY,
-  videoHistoryList: async () => [],
+  videoHistoryList: async () => new URLSearchParams(window.location.search).get('voice') === 'history' ? [{ id: 'preview-video-entry', createdAt: Date.now() - 1000 * 60 * 30, mode: 'text', model: 'preview-video', prompt: '城市夜景样片', aspectRatio: '16:9', resolution: '720P', seconds: 8, videos: [{ url: previewWavDataUri(1), mime: 'video/mp4', duration: 8 }] }] : [],
   videoHistoryRemove: async () => [],
   videoHistoryClear: async () => [],
   videoTaskList: async () => [],
@@ -297,6 +358,33 @@ const api = {
     musicHistory = []
     return musicHistory
   },
+  voiceModels: async () => VOICE_MODELS,
+  voiceEstimate: async (request: SpeechGenerateRequest) => {
+    const maxChars = request.model === 'tts3' ? 60 : 300
+    const chunks = Math.max(1, Math.ceil([...request.text].length / maxChars))
+    const candidates = Math.max(1, Math.min(4, Math.round(request.candidates ?? 1)))
+    return { chunks, candidates, priceCny: chunks * candidates * (request.model === 'tts3' ? 0.3 : 0.15), maxChars }
+  },
+  voiceTaskSubmit: async (request: SpeechGenerateRequest): Promise<SpeechTask> => completeSpeechTask(request),
+  voiceTaskList: async (): Promise<SpeechTaskSummary[]> => speechTasks.map(({ result, ...task }) => ({ ...task, resultAvailable: result !== undefined, resultAudios: result?.audios, resultEntryId: result?.history?.[0]?.id })),
+  voiceTaskCancel: async () => {},
+  voiceHistoryList: async () => speechHistory,
+  voiceHistoryRemove: async (id: string) => {
+    speechHistory = speechHistory.filter(entry => entry.id !== id)
+    return speechHistory
+  },
+  voiceList: async () => voiceLibrary,
+  voiceCreate: async (input: { name: string; refText: string; tags?: string[]; source?: 'clone' | 'design' | 'take' }): Promise<VoiceRecord> => ({
+    id: `preview-voice-${Date.now()}`, name: input.name, tags: input.tags ?? [], source: input.source ?? 'clone', refText: input.refText,
+    file: 'preview.wav', url: previewWavDataUri(1), duration: 5.2, sampleRate: 24_000, presets: [], createdAt: Date.now(), updatedAt: Date.now(),
+  }),
+  voiceUpdate: async () => voiceLibrary,
+  voiceRemove: async () => voiceLibrary,
+  voiceProjectsList: async (): Promise<VoiceDramaProject[]> => [],
+  voiceProjectSave: async (project: Omit<VoiceDramaProject, 'createdAt' | 'updatedAt'>): Promise<VoiceDramaProject> => ({ ...project, createdAt: Date.now(), updatedAt: Date.now() }),
+  voiceCanvasImport: async (): Promise<CanvasAssetRef> => ({ assetId: 'preview-voice-asset', url: previewWavDataUri(1), mime: 'audio/wav', bytes: 19_244, name: 'preview-voice.wav' }),
+  voiceMixVideo: async () => ({ entryId: 'preview-video-mixed', video: { url: previewWavDataUri(1), mime: 'video/mp4', duration: 8 } }),
+  voiceDramaExport: async () => new Blob([new Uint8Array([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])], { type: 'application/zip' }),
   taskList: async () => [],
   templatesSample: async (count: number): Promise<TemplateSample[]> => Array
     .from({ length: Math.min(count, 12) }, (_, index) => ({

@@ -41,6 +41,7 @@ import { imageModelOptions, videoModelOptions } from './settings-scope.ts'
 import { gatewayChannel, gatewayDefaultAlias, gatewayUpstreamId } from './gateway-models.ts'
 import { VideoPanel } from './VideoPanel.tsx'
 import { MusicPanel } from './MusicPanel.tsx'
+import { VoicePanel } from './VoicePanel.tsx'
 import { clampGifFrameCount, clampGifFrameDurationMs, describeModel, GIF_FRAME_DEFAULT, GIF_FRAME_MAX, GIF_FRAME_MIN, GIF_FRAME_MS_DEFAULT, lifecycleNoticeKey, promptCharLimit, supportsGifOutput } from '../model-catalog.ts'
 import {
   addConversationAttachments, conversationInput, createConversationDrafts, releaseConversationDrafts,
@@ -716,7 +717,7 @@ const MODE_TABS = ['text', 'edit', 'video'] as const satisfies readonly PanelTab
 
 /** Top-level workspaces inside the panel. 'normal' is the classic studio;
  *  more task-oriented modes (prototype, …) can join alongside 'ecommerce'. */
-type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'outfit' | 'promo' | 'aplus' | 'music'
+type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'outfit' | 'promo' | 'aplus' | 'music' | 'voice'
 
 /**
  * What the panel hands the canvas when the user asks to add something.
@@ -728,6 +729,7 @@ type PanelWorkspace = 'normal' | 'ecommerce' | 'canvas' | 'ppt' | 'replica' | 'o
 type CanvasImportRequest =
   | { source: 'history' | 'gallery'; entryId: string; imageIndex: number }
   | { source: 'music'; entryId: string }
+  | { source: 'voice'; entryId: string }
   | { source: 'video'; url: string; mime: string; duration?: number; title?: string; canvasId?: string }
   | { source: 'annotate'; dataUrl: string }
 
@@ -1101,6 +1103,10 @@ export function ImageGenPanel(props: {
    */
   const addMusicToCanvas = useCallback((entryId: string): void => {
     setCanvasImportRequest({ source: 'music', entryId })
+    setWorkspace('canvas')
+  }, [])
+  const addVoiceTakeToCanvas = useCallback((takeId: string): void => {
+    setCanvasImportRequest({ source: 'voice', entryId: takeId })
     setWorkspace('canvas')
   }, [])
   /**
@@ -3638,7 +3644,7 @@ export function ImageGenPanel(props: {
         <div className={css.panelNav}>
         <ModuleTabs
           ariaLabel={tt('workspace.label')}
-          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : workspace === 'ppt' ? 4 : workspace === 'replica' ? 5 : workspace === 'outfit' ? 6 : workspace === 'promo' ? 7 : workspace === 'aplus' ? 8 : 9}
+          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : workspace === 'ppt' ? 4 : workspace === 'replica' ? 5 : workspace === 'outfit' ? 6 : workspace === 'promo' ? 7 : workspace === 'aplus' ? 8 : workspace === 'music' ? 9 : 10}
           onSelect={index => {
             if (index === 0) openTab('text')
             else if (index === 1) openTab('gallery')
@@ -3649,7 +3655,8 @@ export function ImageGenPanel(props: {
             else if (index === 6) setWorkspace('outfit')
             else if (index === 7) setWorkspace('promo')
             else if (index === 8) setWorkspace('aplus')
-            else setWorkspace('music')
+            else if (index === 9) setWorkspace('music')
+            else setWorkspace('voice')
           }}
           items={[
             { key: 'normal', label: tt('workspace.normal') },
@@ -3662,6 +3669,7 @@ export function ImageGenPanel(props: {
             { key: 'promo', label: tt('promo.title') },
             { key: 'aplus', label: tt('aplus.title') },
             { key: 'music', label: tt('workspace.music') },
+            { key: 'voice', label: tt('workspace.voice') },
           ]}
         />
         </div>
@@ -4424,6 +4432,17 @@ export function ImageGenPanel(props: {
               onAddToCanvas={addMusicToCanvas}
               videoTarget={musicVideoTarget}
               onVideoTargetHandled={() => { setMusicVideoTarget(undefined) }}
+              onVideoProduced={acceptMixedVideo}
+            />
+          ) : null}
+
+          {/* ------------------------------------------------------ voice studio */}
+          {workspace === 'voice' ? (
+            <VoicePanel
+              api={api}
+              active={active && workspace === 'voice'}
+              onAddTakeToCanvas={addVoiceTakeToCanvas}
+              videoHistory={videoHistory}
               onVideoProduced={acceptMixedVideo}
             />
           ) : null}

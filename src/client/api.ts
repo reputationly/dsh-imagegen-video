@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LISTING_COPY_API, ECOMMERCE_LINK_API, PROMPT_ENHANCE_API, SIGNALS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, VIDEO_API, MUSIC_API, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasProposal, type CanvasSummary, type CodeRenderResponse, type CodeTarget, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type ListingCopyRequest, type ListingCopyResult, type EcommerceLinkResult, type GenerationTask, type GenerationTaskSummary, type HistoryEntry, type HistoryEntryInput, type PptRunRequest, type PptRuntimeStatus, type SignalReportSummary, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoDirectorPlan, type VideoGenerateRequest, type VideoGenerateResult, type VideoHistoryEntry, type VideoTask, type VideoTaskSummary, type MusicGenerateRequest, type MusicHistoryEntry, type MusicTask, type MusicTaskSummary, type StageFrameUpload, type StageEncodeResult } from '../protocol.ts'
+import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LISTING_COPY_API, ECOMMERCE_LINK_API, PROMPT_ENHANCE_API, SIGNALS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, VIDEO_API, MUSIC_API, VOICE_API, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasProposal, type CanvasSummary, type CodeRenderResponse, type CodeTarget, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type ListingCopyRequest, type ListingCopyResult, type EcommerceLinkResult, type GenerationTask, type GenerationTaskSummary, type HistoryEntry, type HistoryEntryInput, type PptRunRequest, type PptRuntimeStatus, type SignalReportSummary, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoDirectorPlan, type VideoGenerateRequest, type VideoGenerateResult, type VideoHistoryEntry, type VideoTask, type VideoTaskSummary, type MusicGenerateRequest, type MusicHistoryEntry, type MusicTask, type MusicTaskSummary, type SpeechGenerateRequest, type SpeechHistoryEntry, type SpeechModelInfo, type SpeechTask, type SpeechTaskSummary, type VoiceDramaProject, type VoiceRecord, type MusicVideoTarget, type StageFrameUpload, type StageEncodeResult } from '../protocol.ts'
 // The bundle contract lives in its own module rather than in `protocol.ts`,
 // because the host is the one that builds and parses bundles and only the
 // client's two thin wrappers need the constants. Importing it directly keeps
@@ -296,6 +296,90 @@ export class ImageGenApi {
   async musicCanvasImport(entryId: string): Promise<CanvasAssetRef> {
     const response = await fetch(MUSIC_API.canvasImport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId }) })
     return (await readEnvelope<{ ok: true; asset: CanvasAssetRef }>(response)).asset
+  }
+
+  async voiceModels(refresh = false): Promise<SpeechModelInfo[]> {
+    const response = await fetch(VOICE_API.models, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh }) })
+    return (await readEnvelope<{ ok: true; models: SpeechModelInfo[] }>(response)).models
+  }
+
+  async voiceEstimate(request: SpeechGenerateRequest): Promise<{ chunks: number; candidates: number; priceCny: number; maxChars: number }> {
+    const response = await fetch(VOICE_API.estimate, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+    return (await readEnvelope<{ ok: true; estimate: { chunks: number; candidates: number; priceCny: number; maxChars: number } }>(response)).estimate
+  }
+
+  async voiceTaskSubmit(request: SpeechGenerateRequest): Promise<SpeechTask> {
+    const response = await fetch(VOICE_API.submit, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+    return (await readEnvelope<{ ok: true; task: SpeechTask }>(response)).task
+  }
+
+  async voiceTaskList(): Promise<SpeechTaskSummary[]> {
+    const response = await fetch(VOICE_API.list, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; tasks: SpeechTaskSummary[] }>(response)).tasks
+  }
+
+  async voiceTaskCancel(id: string): Promise<void> {
+    const response = await fetch(VOICE_API.cancel, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    await readEnvelope<{ ok: true }>(response)
+  }
+
+  async voiceHistoryList(): Promise<SpeechHistoryEntry[]> {
+    const response = await fetch(VOICE_API.historyList, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; entries: SpeechHistoryEntry[] }>(response)).entries
+  }
+
+  async voiceHistoryRemove(id: string): Promise<SpeechHistoryEntry[]> {
+    const response = await fetch(VOICE_API.historyRemove, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    return (await readEnvelope<{ ok: true; entries: SpeechHistoryEntry[] }>(response)).entries
+  }
+
+  async voiceList(): Promise<VoiceRecord[]> {
+    const response = await fetch(VOICE_API.voicesList, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; voices: VoiceRecord[] }>(response)).voices
+  }
+
+  async voiceCreate(input: { mode: 'upload' | 'take'; name: string; refText: string; audioDataUrl?: string; trimStart?: number; trimEnd?: number; takeId?: string; tags?: string[]; source?: 'clone' | 'design' | 'take'; designInstruction?: string }): Promise<VoiceRecord> {
+    const response = await fetch(VOICE_API.voicesCreate, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    return (await readEnvelope<{ ok: true; voice: VoiceRecord }>(response)).voice
+  }
+
+  async voiceUpdate(id: string, patch: { name?: string; tags?: string[]; refText?: string; presets?: VoiceRecord['presets'] }): Promise<VoiceRecord[]> {
+    const response = await fetch(VOICE_API.voicesUpdate, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, ...patch }) })
+    return (await readEnvelope<{ ok: true; voices: VoiceRecord[] }>(response)).voices
+  }
+
+  async voiceRemove(id: string): Promise<VoiceRecord[]> {
+    const response = await fetch(VOICE_API.voicesRemove, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    return (await readEnvelope<{ ok: true; voices: VoiceRecord[] }>(response)).voices
+  }
+
+  async voiceProjectsList(): Promise<VoiceDramaProject[]> {
+    const response = await fetch(VOICE_API.projectsList, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; projects: VoiceDramaProject[] }>(response)).projects
+  }
+
+  async voiceProjectSave(project: Omit<VoiceDramaProject, 'createdAt' | 'updatedAt'>): Promise<VoiceDramaProject> {
+    const response = await fetch(VOICE_API.projectsSave, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(project) })
+    return (await readEnvelope<{ ok: true; project: VoiceDramaProject }>(response)).project
+  }
+
+  async voiceCanvasImport(takeId: string): Promise<CanvasAssetRef> {
+    const response = await fetch(VOICE_API.canvasImport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId }) })
+    return (await readEnvelope<{ ok: true; asset: CanvasAssetRef }>(response)).asset
+  }
+
+  async voiceMixVideo(takeId: string, mode: 'mix' | 'replace', video: MusicVideoTarget): Promise<{ entryId: string; video: { url: string; mime: string; duration?: number } }> {
+    const response = await fetch(VOICE_API.mixVideo, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId, mode, video }) })
+    const body = await readEnvelope<{ ok: true; entryId: string; video: { url: string; mime: string; duration?: number } }>(response)
+    return { entryId: body.entryId, video: body.video }
+  }
+
+  /** Download a drama export ZIP. The route answers binary on success and JSON on failure. */
+  async voiceDramaExport(input: { name: string; lines: VoiceDramaProject['lines'] }): Promise<Blob> {
+    const response = await fetch(VOICE_API.dramaExport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    if ((response.headers.get('content-type') ?? '').includes('application/zip')) return await response.blob()
+    await readEnvelope(response)
+    throw new ImageGenApiError('导出失败', 'voice-export-failed')
   }
 
   /**

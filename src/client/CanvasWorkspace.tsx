@@ -323,6 +323,7 @@ interface CanvasWorkspaceProps {
   importRequest?: (
     | { source: 'history' | 'gallery'; entryId: string; imageIndex: number }
     | { source: 'music'; entryId: string }
+    | { source: 'voice'; entryId: string }
     | { source: 'video'; url: string; mime: string; duration?: number; title?: string; canvasId?: string }
     | { source: 'annotate'; dataUrl: string }
   )
@@ -5300,6 +5301,21 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
         setAnnotateNodeId(node.id)
         setAnnotationDraft(null)
         setNotice(tt('canvas.annotationDrawHint'))
+        onImportRequestHandled?.()
+      })().catch(caught => {
+        setError(caught instanceof Error ? caught.message : String(caught))
+        onImportRequestHandled?.()
+      })
+      return
+    }
+    if (importRequest.source === 'voice') {
+      const key = `voice:${importRequest.entryId}`
+      if (processedImport.current === key) return
+      processedImport.current = key
+      void (async () => {
+        const asset = await api.voiceCanvasImport(importRequest.entryId)
+        placeNewNode(createFileNode(asset))
+        setNotice(tt('canvas.musicAdded'))
         onImportRequestHandled?.()
       })().catch(caught => {
         setError(caught instanceof Error ? caught.message : String(caught))
