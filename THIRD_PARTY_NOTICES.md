@@ -26,14 +26,6 @@ noncommercial or unclear are not bundled.
 - Candidate reviewed but not bundled: `asset/zero_shot_prompt.wav` failed the
   project's real-gateway pitch-match validation on one target model.
 
-### SparkAudio/Spark-TTS
-
-- Source: https://github.com/SparkAudio/Spark-TTS
-- License: Apache-2.0
-- Reviewed commit: `2f1ea9082400547242641f5271b6f941c9f439d1`
-- Bundled clip: `example/prompt_audio.wav` as
-  `assets/voices/spark-zh-male-announcer/prompt.wav`.
-
 ### stepfun-ai/Step-Audio2
 
 - Source: https://github.com/stepfun-ai/Step-Audio2
@@ -43,14 +35,6 @@ noncommercial or unclear are not bundled.
   and `assets/give_me_a_brief_introduction_to_the_great_wall.wav`.
 - Candidate reviewed but not bundled: `assets/帮我查一下今天上证指数的开盘价是多少.wav`
   failed the real-gateway collapse check on one target model.
-
-### SWivid/F5-TTS
-
-- Source: https://github.com/SWivid/F5-TTS
-- License: MIT
-- Reviewed commit: `aed054c8d7f5f2ad1d9e87901b45bb8b1edbe3ba`
-- Bundled clip: `src/f5_tts/infer/examples/basic/basic_ref_en.wav` as
-  `assets/voices/f5-en-male-narrator/prompt.wav`.
 
 ### OpenBMB/VoxCPM
 
@@ -68,16 +52,6 @@ noncommercial or unclear are not bundled.
 - Bundled clip: `tests/data/ljspeech/wavs/LJ001-0001.wav` as
   `assets/voices/ljspeech-en-female/prompt.wav`.
 
-### QwenLM/Qwen3-TTS
-
-- Source: https://github.com/QwenLM/Qwen3-TTS
-- License: Apache-2.0
-- Reviewed commit: `022e286b98fbec7e1e916cb940cdf532cd9f488e`
-- Bundled clips: the official `clone_1.wav` and `clone_2.wav` example assets
-  referenced by `examples/test_model_12hz_base.py` from the project's pinned
-  Qianwen object-storage URLs. The exact reference URLs and transcripts are in
-  `assets/voices/manifest.json`.
-
 ### modelscope/FunASR
 
 - Source: https://github.com/modelscope/FunASR
@@ -86,6 +60,16 @@ noncommercial or unclear are not bundled.
 - Bundled clip: `web-pages/product-site/assets/audio/speech-sample.wav` as
   `assets/voices/funasr-zh-male-demo/prompt.wav`; the transcript is published in
   the same repository's product-site template.
+
+### tts2-designed reference voices
+
+- Five bundled voices (`designed-zh-male-announcer`,
+  `designed-zh-female-gentle-youth`, `designed-zh-male-senior`,
+  `designed-zh-youth-lively`, `designed-zh-male-documentary`) were synthesized
+  by the project itself with the `tts2` (Breeze TTS 2) voice-design capability
+  through the MaaS gateway. They are generated audio, not redistributed third-
+  party recordings; the design instruction and exact reference transcript for
+  each voice are recorded in `assets/voices/manifest.json`.
 
 The bundled prompt snapshots under `src/templates/` include material from the
 following projects. Image assets are not bundled; they are fetched on demand
