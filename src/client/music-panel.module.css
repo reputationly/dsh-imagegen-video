@@ -916,7 +916,7 @@ button.lyricLine {
   display: none !important;
 }
 
-.stageHeader {
+.voiceStageHeader {
   padding: 15px 16px 10px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   display: flex;
@@ -925,9 +925,9 @@ button.lyricLine {
   gap: 10px;
 }
 
-.stageTitle { margin: 0; font-size: 15px; }
+.voiceStageTitle { margin: 0; font-size: 15px; }
 .stageScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
-.stage { display: flex; flex-direction: column; overflow: hidden; }
+.voiceStage { display: flex; flex-direction: column; overflow: hidden; }
 
 .primaryButton {
   border: 0;
@@ -941,7 +941,7 @@ button.lyricLine {
 .primaryButton:disabled { opacity: 0.55; cursor: wait; }
 
 .cardActions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
-.player { width: 100%; height: 32px; min-width: 180px; }
+.voicePlayer { width: 100%; height: 32px; min-width: 180px; }
 
 .resultCard,
 .taskList {

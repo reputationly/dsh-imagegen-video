@@ -85,18 +85,31 @@ export function dshNodeModules(env = process.env) {
 export function themeCss(nodeModules) {
   const file = join(nodeModules, '@deepseek-ai', THEME_PACKAGE, 'lib', 'client.js')
   const source = readFileSync(file, 'utf8')
-  const pattern = /\bvar\s+(\w*_css_default)\s*=\s*("(?:[^"\\]|\\.)*"|`(?:[^`\\$]|\\.|\$(?!\{))*`)/g
+  const template = /`(?:[^`\\$]|\\.|\$(?!\{))*`/
+  const unescapeTemplate = (literal) => literal.slice(1, -1).replace(/\\`/g, '`').replace(/\\\\/g, '\\')
   const blocks = []
-  let match
-  while ((match = pattern.exec(source)) !== null) {
-    const literal = match[2]
-    // A template literal has no escapes in practice, but it also has no
-    // `JSON.parse` path (backticks are not JSON). Unescape the two sequences a
-    // CSS string can carry; anything else is a build change worth failing on
-    // rather than passing through silently mangled.
-    blocks.push(literal.startsWith('`')
-      ? literal.slice(1, -1).replace(/\\`/g, '`').replace(/\\\\/g, '\\')
-      : JSON.parse(literal))
+  // Two serialisations are in the wild. The older build assigns every sheet to
+  // a `var <name>_css_default = …` constant; the newer one (DSH 0.3.0) keeps
+  // them in a stylesheet registry as `"src/styles/token.css":{text:context=>`…`}`
+  // entries, so the constant pattern matches nothing and the reader used to
+  // throw `no inlined CSS constants` on exactly the machines that upgraded.
+  // Both shapes are collected in file order; on any given build only one of
+  // them matches.
+  const patterns = [
+    new RegExp(`\\bvar\\s+(\\w*_css_default)\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|${template.source})`, 'g'),
+    new RegExp(`\\btext:\\s*(?:\\(\\)|context|\\w+)\\s*=>\\s*(${template.source})`, 'g'),
+  ]
+  const found = []
+  for (const pattern of patterns) {
+    let match
+    while ((match = pattern.exec(source)) !== null) {
+      const literal = match[2] ?? match[1]
+      found.push({ index: match.index, literal })
+    }
+  }
+  found.sort((left, right) => left.index - right.index)
+  for (const { literal } of found) {
+    blocks.push(literal.startsWith('`') ? unescapeTemplate(literal) : JSON.parse(literal))
   }
   if (blocks.length === 0) throw new Error('theme package: no inlined CSS constants')
   return blocks.join('\n')

@@ -535,7 +535,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
         <div className={css.historyTitle}>{tt('voice.take.candidate', { count: audio.candidate })}</div>
         <div className={css.historyTime}>{audio.duration === undefined ? '' : `${audio.duration.toFixed(1)}s`}</div>
       </div>
-      <audio controls preload="metadata" src={audio.url} className={css.player} />
+      <audio controls preload="metadata" src={audio.url} className={css.voicePlayer} />
       {audio.suspectedCollapse === true ? <div className={css.warning}>{tt('voice.take.suspectedCollapse')}</div> : null}
       <div className={css.historyMeta}>{entry.model} · seed {audio.seed ?? entry.seed ?? '—'} · {tt('voice.take.chunks', { count: audio.chunks })}{audio.attempts !== undefined && audio.attempts > audio.chunks ? ` · ${tt('voice.take.retried', { count: audio.attempts })}` : ''}</div>
       <div className={css.cardActions}>
@@ -753,7 +753,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
                 {entries.slice(0, 2).map(entry => entry.audios.map(audio => {
                   const id = takeId(entry.id, audio.candidate)
                   return <div key={id} className={css.cardActions}>
-                    <audio controls preload="metadata" src={audio.url} className={css.player} />
+                    <audio controls preload="metadata" src={audio.url} className={css.voicePlayer} />
                     <button type="button" className={css.smallButton} data-active={line.takeId === id} onClick={() => chooseTake(line, id)}>{line.takeId === id ? tt('voice.drama.chosen') : tt('voice.action.choose')}</button>
                   </div>
                 }))}
@@ -764,7 +764,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
             <button type="button" className={css.smallButton} disabled={previewing || !lines.some(line => line.takeId !== undefined)} onClick={() => { void previewDrama() }}>{previewing ? tt('voice.previewing') : tt('voice.action.previewDrama')}</button>
             <button type="button" className={css.primaryButton} disabled={exporting || !lines.some(line => line.takeId !== undefined)} onClick={() => { void exportDrama() }}>{exporting ? tt('voice.exporting') : tt('voice.action.exportDrama')}</button>
           </div>
-          {previewUrl !== '' ? <audio controls preload="auto" src={previewUrl} className={css.player} /> : null}
+          {previewUrl !== '' ? <audio controls preload="auto" src={previewUrl} className={css.voicePlayer} /> : null}
         </> : null}
 
         {mode === 'library' ? <>
@@ -790,7 +790,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
               <div className={css.cardActions}><button type="button" className={css.smallButton} onClick={() => { void saveVoiceEdit(voice) }}>{tt('voice.action.save')}</button><button type="button" className={css.linkButton} onClick={() => setEditingVoice(null)}>{tt('voice.action.cancelEdit')}</button></div>
             </> : <>
               <div className={css.historyTitleRow}><strong>{voice.name}</strong><span>{sourceLabel(voice.source)} · {voice.duration.toFixed(1)}s</span></div>
-              <audio controls preload="metadata" src={voice.url} className={css.player} />
+              <audio controls preload="metadata" src={voice.url} className={css.voicePlayer} />
               <div className={css.historyMeta}>{voice.tags.join(' · ') || tt('voice.library.noTags')} · {voice.sampleRate / 1000}kHz</div>
               <div className={css.hint}>{tt('voice.library.refText')}：{voice.refText}</div>
               {voice.origin !== undefined ? <div className={css.hint}>{tt('voice.library.origin')}：{voice.origin.repo} · {voice.origin.license}{voice.origin.commit === undefined ? '' : ` · ${voice.origin.commit.slice(0, 10)}`}</div> : null}
@@ -819,9 +819,9 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
       </div>
     </section>
 
-    <section className={css.stage}>
-      <div className={css.stageHeader}>
-        <div><h2 className={css.stageTitle}>{tt('voice.results')}</h2><div className={css.hint}>{models.map(model => `${model.id}${model.available ? '' : ` (${tt('voice.model.unavailable')})`}`).join(' · ')}</div></div>
+    <section className={css.voiceStage}>
+      <div className={css.voiceStageHeader}>
+        <div><h2 className={css.voiceStageTitle}>{tt('voice.results')}</h2><div className={css.hint}>{models.map(model => `${model.id}${model.available ? '' : ` (${tt('voice.model.unavailable')})`}`).join(' · ')}</div></div>
       </div>
       <div className={css.stageScroll}>
         {tasks.length > 0 ? <div className={css.taskList}>{tasks.slice(0, 5).map(task => <div key={task.id} className={css.taskRow} data-status={task.status}>
