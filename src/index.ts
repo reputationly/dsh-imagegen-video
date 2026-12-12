@@ -341,6 +341,7 @@ export { synthesizeSpeech, speechRequestBody, listSpeechGatewayModels, listSpeec
 export { SPEECH_PRICE_CNY, SPEECH_FAMILIES, SPEECH_MODEL_FAMILY, speechAvailability, speechModelInfos, estimateSpeechPrice, validateSpeechRequestShape } from './speech-model-catalog.ts'
 export { chunkSpeechText, mapSpeechTags, shapeSpeechChunk, parseVoiceScript, parseVoiceSrt, dramaSrt, parseSrtTimestamp, formatSrtTimestamp } from './speech-text.ts'
 export { createVoice, listVoices, listBuiltinVoices, updateVoice, removeVoice, appendSpeechHistory, listSpeechHistory, readSpeechFile, removeSpeechHistory, clearSpeechHistory, listVoiceProjects, saveVoiceProject, removeVoiceProject, voiceReferenceDataUri, readPendingSpeechTasks, writePendingSpeechTask, removePendingSpeechTask } from './voice-store.ts'
+export { makeVoiceRoutes } from './voice-routes.ts'
 export { SpeechTaskQueue } from './speech-task-queue.ts'
 export { computeDramaTimeline } from './voice-drama.ts'
 export { buildSpeechConcatArgs, concatSpeechFiles, probeAudioDuration, renderDramaMix } from './voice-media.ts'

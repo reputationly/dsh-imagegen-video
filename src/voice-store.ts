@@ -480,6 +480,43 @@ export async function saveProjectAutoVoice(projectId: string, role: string, inpu
 }
 
 /** Read a locked project auto voice as the gateway reference shape. */
+/**
+ * Re-anchor a role's auto voice to the candidate the user actually locked on
+ * the anchor line. Unlike saveProjectAutoVoice this overwrites deliberately:
+ * the whole point is that later lines must clone the take the user picked,
+ * not whichever candidate happened to be generated first.
+ */
+export async function reanchorProjectAutoVoice(projectId: string, role: string, input: {
+  refText: string
+  bytes: Buffer
+  duration: number
+  candidate: number
+}): Promise<VoiceDramaProject | undefined> {
+  return await mutate(async () => {
+    const projects = await listVoiceProjects()
+    const existing = projects.find(row => row.id === projectId)
+    const current = existing?.autoVoices?.[role]
+    if (existing === undefined || current === undefined) return undefined
+    const file = current.file
+    await fs.writeFile(path.join(projectsFilesRoot(), file), input.bytes)
+    const autoVoice: VoiceProjectAutoVoice = {
+      ...current,
+      refText: input.refText,
+      duration: input.duration,
+      candidate: Math.max(1, Math.round(input.candidate)),
+      reanchoredAt: Date.now(),
+    }
+    const merged: VoiceDramaProject = {
+      ...existing,
+      autoVoices: { ...existing.autoVoices, [role]: autoVoice },
+      updatedAt: Date.now(),
+    }
+    const next = [merged, ...projects.filter(row => row.id !== projectId)]
+    await writeJsonRows(projectsIndexPath(), 'projects', next)
+    return merged
+  })
+}
+
 export async function readProjectAutoVoice(projectId: string, role: string): Promise<{ dataUri: string; autoVoice: VoiceProjectAutoVoice; path: string; size: number } | undefined> {
   const project = (await listVoiceProjects()).find(row => row.id === projectId)
   const autoVoice = project?.autoVoices?.[role]

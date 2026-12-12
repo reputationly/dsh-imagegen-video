@@ -367,6 +367,7 @@ export const VOICE_API = {
   projectsList: '/api/dsh-imagegen/voice/projects/list',
   projectsSave: '/api/dsh-imagegen/voice/projects/save',
   projectsRemove: '/api/dsh-imagegen/voice/projects/remove',
+  projectReanchor: '/api/dsh-imagegen/voice/projects/reanchor',
   dramaPreview: '/api/dsh-imagegen/voice/drama/preview',
   dramaExport: '/api/dsh-imagegen/voice/drama/export',
 } as const
@@ -1179,6 +1180,9 @@ export interface VoiceProjectAutoVoice {
   file: string
   duration: number
   createdAt: number
+  /** Set when the user re-anchored the role to a locked candidate other than the captured one. */
+  reanchoredAt?: number
+  candidate?: number
 }
 
 export interface VoiceDramaProject {

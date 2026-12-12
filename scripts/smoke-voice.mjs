@@ -22,7 +22,10 @@ const toneFile = join(mediaRoot, 'tone.wav')
 const silentFile = join(mediaRoot, 'silent.wav')
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-ac', '1', '-ar', '24000', toneFile])
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono:d=4', silentFile])
+const toneBFile = join(mediaRoot, 'tone-b.wav')
+execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=550:duration=4', '-ac', '1', '-ar', '24000', toneBFile])
 const toneBytes = readFileSync(toneFile)
+const toneBBytes = readFileSync(toneBFile)
 const silentBytes = readFileSync(silentFile)
 const host = await import(new URL('lib/index.js', root).href)
 
@@ -302,6 +305,75 @@ await check('V10 no-reference tts3 chains chunk 1 into later chunks and locks un
     assert.equal(typeof secondLine[0].ref_audio, 'string', 'the second line of the locked role clones the first line instead of rolling again')
     assert.equal(secondLine[0].ref_text, project.autoVoices['甲'].refText)
   } finally { globalThis.fetch = originalFetch }
+})
+
+await check('V11 locking another candidate on the anchor line re-anchors the role auto voice', async () => {
+  const runtime = new host.ImageGenerationRuntime(() => ({
+    defaultChannelId: 'maas',
+    channels: [{ id: 'maas', name: 'MaaS', apiUrl: 'http://upstream.test/v1', apiUrlFull: false, models: [], videoModels: [], apiKey: 'sk-smoke' }],
+  }))
+  const originalFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/audio/speech')) {
+      const body = JSON.parse(init.body)
+      calls.push(body)
+      return audioResponse(body.seed === 100 ? toneBytes : toneBBytes)
+    }
+    return originalFetch(url, init)
+  }
+  const { createServer } = await import('node:http')
+  const routes = host.makeVoiceRoutes({ runtime })
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const route = routes.find(row => row.kind === 'exact' ? row.path === pathname : pathname.startsWith(`${row.path}/`))
+    if (route === undefined) { res.writeHead(404); res.end('{}'); return }
+    void route.handler(req, res).catch(error => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, message: String(error) }))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const post = async (endpoint, body) => {
+    const response = await originalFetch(`${base}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    return await response.json()
+  }
+  try {
+    const first = await runtime.runSpeech({ purpose: 'drama-line', model: 'tts3', text: '甲的第一句。', candidates: 2, seed: 100, projectId: 'reanchor-project', lineId: 'line-1', role: '甲', lineNumber: 1 })
+    const entry = first.history?.[0]
+    assert(entry !== undefined, 'the anchor line is persisted in history')
+    const before = (await host.listVoiceProjects()).find(row => row.id === 'reanchor-project')
+    assert.equal(before.autoVoices['甲'].reanchoredAt, undefined, 'the initial capture is not a re-anchor')
+
+    const locked = await post('/api/dsh-imagegen/voice/projects/reanchor', { projectId: 'reanchor-project', role: '甲', takeId: `${entry.id}:2` })
+    assert.equal(locked.ok, true, `re-anchor accepted: ${locked.message ?? ''}`)
+    assert.equal(locked.project.autoVoices['甲'].candidate, 2)
+    assert.equal(typeof locked.project.autoVoices['甲'].reanchoredAt, 'number')
+    assert.equal(locked.project.autoVoices['甲'].refText, '甲的第一句。', 'the re-anchored transcript is the exact sent text')
+
+    const candidate2 = entry.audios.find(row => row.candidate === 2)
+    const file = await host.readSpeechFile(candidate2.url.split('/').pop())
+    const expectedRef = `data:audio/wav;base64,${readFileSync(file.path).toString('base64')}`
+
+    calls.length = 0
+    await runtime.runSpeech({ purpose: 'drama-line', model: 'tts3', text: '甲的第二句。', candidates: 1, seed: 200, projectId: 'reanchor-project', lineId: 'line-2', role: '甲', lineNumber: 2 })
+    const secondLine = calls.filter(call => call.input === '甲的第二句。')
+    assert.equal(secondLine.length >= 1, true)
+    assert.equal(secondLine[0].ref_audio, expectedRef, 'the next line clones candidate 2, the take the user locked')
+    assert.equal(secondLine[0].ref_text, '甲的第一句。')
+
+    const multi = await runtime.runSpeech({ purpose: 'drama-line', model: 'tts3', text: '乙的第一句台词很长，超过六十个字怎么办。那就继续往下写，写到它确实超过六十个字为止，这样才能切成两段。再加上一句补充，确保总长度一定超过六十个字。', candidates: 1, seed: 300, projectId: 'reanchor-project', lineId: 'line-3', role: '乙', lineNumber: 3 })
+    const multiEntry = multi.history?.[0]
+    assert(multiEntry !== undefined && multiEntry.audios[0].chunks > 1, 'the multi-chunk fixture really has several chunks')
+    const rejected = await post('/api/dsh-imagegen/voice/projects/reanchor', { projectId: 'reanchor-project', role: '乙', takeId: `${multiEntry.id}:1` })
+    assert.equal(rejected.ok, false, 'a multi-chunk take cannot re-anchor because only the joined audio survives')
+    assert.equal(rejected.code, 'voice-reanchor-multichunk')
+    assert.match(rejected.message, /多段拼接/)
+  } finally {
+    server.close()
+    globalThis.fetch = originalFetch
+  }
 })
 
 console.log(results.join('\n'))

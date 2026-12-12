@@ -17,10 +17,10 @@ import { publishVideoBytes } from './clip-compose.ts'
 import { VOICE_API, type MusicVideoTarget, type SpeechGenerateRequest, type SpeechModel, type VoiceDramaLine, type VoiceDramaManifest, type VoiceDramaProject, type VoicePreset } from './protocol.ts'
 import { chunkSpeechText } from './speech-text.ts'
 import { estimateSpeechPrice, SPEECH_MODEL_FAMILY, speechModelInfos, validateSpeechRequestShape } from './speech-model-catalog.ts'
-import { clearSpeechHistory, createVoice, listSpeechHistory, listVoiceProjects, listVoices, readProjectAutoVoice, readSpeechFile, readVoiceAudio, removeSpeechHistory, removeVoice, removeVoiceProject, saveVoiceProject, updateVoice } from './voice-store.ts'
+import { clearSpeechHistory, createVoice, listSpeechHistory, listVoiceProjects, listVoices, readProjectAutoVoice, readSpeechFile, readVoiceAudio, reanchorProjectAutoVoice, removeSpeechHistory, removeVoice, removeVoiceProject, saveVoiceProject, updateVoice } from './voice-store.ts'
 import { probeAudioDuration, renderDramaMix, voiceTempDir } from './voice-media.ts'
 import { computeDramaTimeline, dramaRoleFileName } from './voice-drama.ts'
-import { dramaSrt } from './speech-text.ts'
+import { dramaSrt, shapeSpeechChunk } from './speech-text.ts'
 import { writeZipBuffer } from './zip.ts'
 
 const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024
@@ -503,6 +503,61 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
           updatedAt: Date.now(),
         }
         json(res, { ok: true, project, projects: await saveVoiceProject(project) })
+      },
+    },
+    {
+      kind: 'exact', path: VOICE_API.projectReanchor,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST', deps.bindHost)) return
+        const body = await readJsonBody(req)
+        const projectId = typeof body?.projectId === 'string' ? body.projectId : ''
+        const role = typeof body?.role === 'string' ? body.role : ''
+        const takeId = typeof body?.takeId === 'string' ? body.takeId : ''
+        const [entryId, candidateText] = takeId.split(':')
+        const candidate = Number(candidateText)
+        if (projectId === '' || role === '' || entryId === '' || !Number.isFinite(candidate)) {
+          json(res, { ok: false, code: 'voice-reanchor-invalid', message: '缺少项目、角色或候选信息' })
+          return
+        }
+        const project = (await listVoiceProjects()).find(row => row.id === projectId)
+        const autoVoice = project?.autoVoices?.[role]
+        if (project === undefined || autoVoice === undefined) {
+          json(res, { ok: false, code: 'voice-reanchor-missing', message: '该角色还没有自动锁定的音色' })
+          return
+        }
+        const entry = (await listSpeechHistory()).find(row => row.id === entryId)
+        const audio = entry?.audios.find(row => row.candidate === candidate)
+        if (entry === undefined || audio === undefined) {
+          json(res, { ok: false, code: 'voice-reanchor-take-missing', message: '锁定的候选已不在本地，无法重新锚定音色' })
+          return
+        }
+        if (audio.chunks > 1) {
+          // Only the joined take is persisted; its gaps and normalisation make
+          // it unusable as a clone reference, and the per-chunk files are gone.
+          json(res, { ok: false, code: 'voice-reanchor-multichunk', message: '该候选是多段拼接而成，无法取首段重新锚定音色；后续行仍使用首候选的声音，如需换音色请重新生成锚点行并锁定单段候选' })
+          return
+        }
+        if (audio.duration !== undefined && audio.duration > 15) {
+          json(res, { ok: false, code: 'voice-reanchor-too-long', message: '锁定的候选超过 15 秒，不能作为克隆参考；后续行仍使用首候选的声音' })
+          return
+        }
+        const fileName = audio.url.split('/').pop() ?? ''
+        const file = await readSpeechFile(fileName)
+        if (file === undefined) {
+          json(res, { ok: false, code: 'voice-reanchor-take-missing', message: '锁定的候选音频文件已不在本地，无法重新锚定音色' })
+          return
+        }
+        const bytes = await fs.readFile(file.path)
+        const family = SPEECH_MODEL_FAMILY[entry.model] ?? 'drama'
+        const refText = shapeSpeechChunk(entry.text, family, entry.instructions).input
+        const merged = await reanchorProjectAutoVoice(projectId, role, {
+          refText,
+          bytes,
+          duration: audio.duration ?? 0,
+          candidate,
+        })
+        if (merged === undefined) { json(res, { ok: false, code: 'voice-reanchor-missing', message: '该角色还没有自动锁定的音色' }); return }
+        json(res, { ok: true, project: merged })
       },
     },
     {

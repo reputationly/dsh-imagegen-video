@@ -422,6 +422,18 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
 
   const chooseTake = (line: VoiceDramaLine, id: string): void => {
     setLines(current => current.map(row => row.id === line.id ? { ...row, takeId: id, locked: true } : row))
+    // Locking a different candidate on the line a role's auto voice was
+    // captured from must move the anchor: otherwise every later line keeps
+    // cloning the first candidate and the role ends up with two voices.
+    const autoVoice = autoVoices[line.role]
+    if ((cast[line.role]?.voiceId ?? '') === '' && autoVoice !== undefined && autoVoice.lineId === line.id) {
+      void (async () => {
+        try {
+          const merged = await api.voiceProjectReanchor({ projectId, role: line.role, takeId: id })
+          setProjects(current => [merged, ...current.filter(row => row.id !== merged.id)])
+        } catch (caught) { setNotice(errorMessage(caught)) }
+      })()
+    }
   }
 
   const dramaCost = useMemo(() => lines.filter(line => line.locked !== true).reduce((sum, line) => {
@@ -727,9 +739,13 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
             <label className={css.label}>{tt('voice.drama.lines')}</label>
             {lines.length === 0 ? <div className={css.hint}>{tt('voice.drama.empty')}</div> : lines.map(line => {
               const entries = history.filter(entry => entry.lineId === line.id)
+              const roleAuto = autoVoices[line.role]
+              const staleVoice = roleAuto?.reanchoredAt !== undefined && line.id !== roleAuto.lineId && entries.length > 0
+                && Math.max(...entries.map(entry => entry.createdAt)) < roleAuto.reanchoredAt
               return <div key={line.id} className={css.referenceSummary} data-ready={line.locked === true}>
                 <div className={css.historyTitleRow}><strong>{line.role}</strong><span>{line.locked === true ? tt('voice.drama.locked') : ''}</span></div>
                 <div>{line.direction !== undefined ? `[${line.direction}] ` : ''}{line.text}</div>
+                {staleVoice ? <div className={css.warning}>{tt('voice.drama.voiceChanged')}</div> : null}
                 <div className={css.cardActions}>
                   <button type="button" className={css.smallButton} disabled={lineBusy[line.id] === true || line.locked === true} onClick={() => { void generateLine(line) }}>{line.locked === true ? tt('voice.drama.locked') : entries.length > 0 ? tt('voice.action.regenerate') : tt('voice.action.generateLine')}</button>
                   {line.locked === true ? <button type="button" className={css.linkButton} onClick={() => setLines(current => current.map(row => row.id === line.id ? { ...row, locked: false, takeId: undefined } : row))}>{tt('voice.action.unlock')}</button> : null}

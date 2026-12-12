@@ -358,6 +358,11 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; projects: VoiceDramaProject[] }>(response)).projects
   }
 
+  async voiceProjectReanchor(input: { projectId: string; role: string; takeId: string }): Promise<VoiceDramaProject> {
+    const response = await fetch(VOICE_API.projectReanchor, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    return (await readEnvelope<{ ok: true; project: VoiceDramaProject }>(response)).project
+  }
+
   async voiceProjectSave(project: Omit<VoiceDramaProject, 'createdAt' | 'updatedAt'>): Promise<VoiceDramaProject> {
     const response = await fetch(VOICE_API.projectsSave, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(project) })
     return (await readEnvelope<{ ok: true; project: VoiceDramaProject }>(response)).project
