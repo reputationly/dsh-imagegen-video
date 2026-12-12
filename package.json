@@ -1,7 +1,7 @@
 {
   "name": "@q253595422/dsh-imagegen-video",
   "description": "蒜狸小助手的图像、视频、音乐与语音创作工作台：文生图、图生图、文生视频、写歌、配音、无限画布、画廊与模板库。",
-  "version": "1.35.0-suanli.4",
+  "version": "1.35.0-suanli.5",
   "type": "module",
   "icon": "./icon.png",
   "main": "index.js",
