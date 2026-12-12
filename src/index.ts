@@ -337,6 +337,13 @@ export { generateMusic, MusicGenError, cancelRemoteMusic } from './music-engine.
 export { routeMusic, executionMusicDecision, alternateMusicRequest, validateMusicIntent, musicTaskBody, lyricUnits, MUSIC_PRICE_CNY, MUSIC2_LYRIC_UNITS_MAX, YUE2_ABC_MAX_CHARS, COVER_REFERENCE_MAX_BYTES } from './music-model-catalog.ts'
 export { appendMusicHistory, clearMusicHistory, listMusicHistory, readMusicFile, removeMusicHistory, updateMusicLyricTiming, readPendingMusicTasks, writePendingMusicTask, removePendingMusicTask, MUSIC_HISTORY_MAX } from './music-store.ts'
 export { MusicTaskQueue } from './music-task-queue.ts'
+export { synthesizeSpeech, speechRequestBody, listSpeechGatewayModels, SpeechGenError } from './speech-engine.ts'
+export { SPEECH_PRICE_CNY, SPEECH_FAMILIES, SPEECH_MODEL_FAMILY, speechAvailability, speechModelInfos, estimateSpeechPrice, validateSpeechRequestShape } from './speech-model-catalog.ts'
+export { chunkSpeechText, mapSpeechTags, shapeSpeechChunk, parseVoiceScript, parseVoiceSrt, dramaSrt, parseSrtTimestamp, formatSrtTimestamp } from './speech-text.ts'
+export { createVoice, listVoices, listBuiltinVoices, updateVoice, removeVoice, appendSpeechHistory, listSpeechHistory, readSpeechFile, removeSpeechHistory, clearSpeechHistory, listVoiceProjects, saveVoiceProject, removeVoiceProject, voiceReferenceDataUri } from './voice-store.ts'
+export { SpeechTaskQueue } from './speech-task-queue.ts'
+export { computeDramaTimeline } from './voice-drama.ts'
+export { buildSpeechConcatArgs, concatSpeechFiles, probeAudioDuration, renderDramaMix } from './voice-media.ts'
 export { promptCharLimit } from './model-catalog.ts'
 export { generateListingCopy, listingTitleLimit } from './listing-copy.ts'
 export { analyzeLayers, normalizeLayerPlan, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
@@ -379,7 +386,7 @@ export {
   BGM_ORIGINAL_VOLUME,
   BGM_MUSIC_VOLUME,
 } from './clip-bgm.ts'
-export { isZipDirectory, readZipDirectory, readZipEntry } from './zip.ts'
+export { isZipDirectory, readZipDirectory, readZipEntry, writeZipBuffer } from './zip.ts'
 export { canvasStore, isBlockedFileName, fileKindOf, MAX_CANVAS_FILE_BYTES, mimeFromFileName, safeFileName } from './canvas-store.ts'
 export { ProposalStore, proposalStore } from './canvas-proposal-store.ts'
 export { bodyShapeOf, clearDiagnostics, diagnoseNonJsonBody, listDiagnostics, networkErrorFields, redactDiagnosticText, recordDiagnostic, requestAddress, DIAGNOSTIC_MAX, type DiagnosticEntry } from './diagnostics-store.ts'

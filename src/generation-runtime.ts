@@ -13,20 +13,27 @@ import { randomUUID } from 'node:crypto'
 import { generateImage, ImageGenError, type UpstreamConfig } from './engine.ts'
 import { generateVideo, VideoGenError } from './video-engine.ts'
 import { generateMusic, MusicGenError } from './music-engine.ts'
+import { listSpeechGatewayModels, SpeechGenError, synthesizeSpeech } from './speech-engine.ts'
 import { executionMusicDecision, validateMusicIntent } from './music-model-catalog.ts'
+import { estimateSpeechPrice, speechAvailability, speechModelInfos, validateSpeechRequestShape, SPEECH_MODEL_FAMILY } from './speech-model-catalog.ts'
+import { chunkSpeechText, shapeSpeechChunk } from './speech-text.ts'
 import { applyPlan, adoptPlan, planVideo, requirePrompt, VideoPlanError, type ChatCompleter } from './video-director.ts'
 import { describeVideoModel } from './video-model-catalog.ts'
 import { appendVideoHistory } from './video-store.ts'
 import { appendMusicHistory, readPendingMusicTasks, removePendingMusicTask, writePendingMusicTask } from './music-store.ts'
+import { appendSpeechHistory, voiceReferenceDataUri } from './voice-store.ts'
+import { concatSpeechFiles, probeAudioDuration, processSpeechFile, voiceTempDir } from './voice-media.ts'
+import { findTool } from './video-tools.ts'
 import { appendHistory } from './history-store.ts'
 import { GenerationTaskQueue } from './task-queue.ts'
 import { VideoTaskQueue, type VideoTask } from './video-task-queue.ts'
 import { MusicTaskQueue } from './music-task-queue.ts'
+import { SpeechTaskQueue } from './speech-task-queue.ts'
 import { recordDiagnostic } from './diagnostics-store.ts'
 import { runCodeRender, type CodeChatCompleter } from './code-render-runtime.ts'
 import { CodeRenderError } from './code-render.ts'
 import { stripReasoning, type ChatOptions, type ChatTarget, type HostChatClient } from './prompt-enhancer.ts'
-import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, VideoDirectorPlan, VideoGenerateRequest, VideoGenerateResult, VideoHistoryEntry, VideoResolution, MusicGenerateRequest, MusicGenerateResult, MusicLyricsRequest } from './protocol.ts'
+import type { ChannelConfig, GeneratedImage, GenerateRequest, GenerateResult, HistoryEntry, HistoryEntryInput, VideoDirectorPlan, VideoGenerateRequest, VideoGenerateResult, VideoHistoryEntry, VideoResolution, MusicGenerateRequest, MusicGenerateResult, MusicLyricsRequest, SpeechGenerateRequest, SpeechGenerateResult, SpeechModelInfo } from './protocol.ts'
 
 /** A channel with its resolved API key (the settings doc holds the key
  *  separately so redacted reads never expose it). */
@@ -95,6 +102,9 @@ export class ImageGenerationRuntime {
   readonly videoQueue: VideoTaskQueue
   /** Music runs through its own queue: submits are async upstream and survive page closure. */
   readonly musicQueue: MusicTaskQueue
+  /** Offline speech synthesis: concurrency 2, with possibly-charged unknown outcomes. */
+  readonly speechQueue: SpeechTaskQueue
+  private speechModelsCache: { at: number; key: string; models: SpeechModelInfo[] } | undefined
 
   constructor(
     private readonly resolve: () => ChannelsView,
@@ -127,6 +137,7 @@ export class ImageGenerationRuntime {
         })
       },
     })
+    this.speechQueue = new SpeechTaskQueue((request, signal) => this.runSpeech(request, signal), 2)
   }
 
   /**
@@ -207,6 +218,147 @@ export class ImageGenerationRuntime {
     return view.channels.find(candidate => candidate.id === channelId)
       ?? view.channels.find(candidate => candidate.id === view.defaultChannelId)
       ?? view.channels[0]
+  }
+
+
+  /** Resolve the gateway channel for speech. Like music, speech chooses a model, not a channel. */
+  private speechChannel(channelId: string | undefined, view: ChannelsView): RuntimeChannel | undefined {
+    return view.channels.find(candidate => candidate.id === channelId)
+      ?? view.channels.find(candidate => candidate.id === view.defaultChannelId)
+      ?? view.channels[0]
+  }
+
+  private async speechUpstream(channelId: string | undefined): Promise<{ apiUrl: string; apiKey: string; channelName?: string }> {
+    const view = this.resolve()
+    const channel = this.speechChannel(channelId, view)
+    if (channel === undefined) throw new SpeechGenError('当前账号没有可用的语音渠道：请确认已登录，且账号有语音模型权限', 'no-channels')
+    return { apiUrl: channel.apiUrl, apiKey: await apiKeyOf(channel), channelName: channel.name }
+  }
+
+  /** `/v1/models` backed availability, cached for about five minutes per credential/channel. */
+  async speechModels(channelId?: string, refresh = false): Promise<SpeechModelInfo[]> {
+    const upstream = await this.speechUpstream(channelId)
+    const key = `${upstream.apiUrl}\n${upstream.channelName ?? ''}\n${upstream.apiKey.length}`
+    if (!refresh && this.speechModelsCache !== undefined && this.speechModelsCache.key === key && Date.now() - this.speechModelsCache.at < 5 * 60_000) {
+      return this.speechModelsCache.models
+    }
+    const ids = await listSpeechGatewayModels(upstream)
+    // The production capability catalog has no speech rows; the union helper is
+    // still used so future generate_speech rows count immediately when a host
+    // supplies them through this path.
+    const availability = speechAvailability([], ids)
+    const models = speechModelInfos(availability)
+    this.speechModelsCache = { at: Date.now(), key, models }
+    return models
+  }
+
+  /**
+   * Generate one offline speech task. Every chunk×candidate pair is one paid
+   * gateway request; files are concatenated and loudness-normalised locally.
+   */
+  async runSpeech(request: SpeechGenerateRequest, signal?: AbortSignal): Promise<SpeechGenerateResult> {
+    const invalid = validateSpeechRequestShape(request)
+    if (invalid !== undefined) throw new SpeechGenError(invalid, 'invalid-request')
+    if (findTool('ffmpeg') === undefined || findTool('ffprobe') === undefined) {
+      throw new SpeechGenError('语音合成后的拼接、响度检查与后期需要本机 ffmpeg / ffprobe', 'voice-tools-missing')
+    }
+    const upstream = await this.speechUpstream(request.channelId)
+    const family = SPEECH_MODEL_FAMILY[request.model]
+    const chunks = chunkSpeechText(request.text, family)
+    if (chunks.length === 0) throw new SpeechGenError('请先输入要配音的文本', 'invalid-request')
+    const candidates = Math.max(1, Math.min(4, Math.round(request.candidates ?? 3)))
+    const priceCny = estimateSpeechPrice(request.model, chunks.length, candidates)
+    const baseSeed = request.seed ?? Math.floor(Math.random() * 1_000_000_000)
+    let refAudio: string | undefined
+    let refText: string | undefined
+    if (request.voiceId !== undefined && request.voiceId !== '') {
+      const reference = await voiceReferenceDataUri(request.voiceId)
+      if (reference === undefined) throw new SpeechGenError('选择的音色已不在音色库中', 'voice-not-found')
+      refAudio = reference.dataUri
+      refText = reference.voice.refText
+    }
+    const warnings = [...new Set(chunks.flatMap(chunk => shapeSpeechChunk(chunk.text, family, request.instructions).warnings))]
+    const takes: Array<{ bytes: Buffer; mime: string; duration?: number; candidate: number; seed?: number; chunks: number; attempts?: number; meanVolumeDb?: number }> = []
+    const dir = await voiceTempDir()
+    try {
+      for (let candidate = 1; candidate <= candidates; candidate += 1) {
+        const chunkFiles: string[] = []
+        const paragraphAfter: boolean[] = []
+        let attempts = 0
+        let meanVolumeDb: number | undefined
+        let durationTotal = 0
+        const candidateSeed = baseSeed + candidate - 1
+        for (const [index, chunk] of chunks.entries()) {
+          if (signal?.aborted === true) throw new SpeechGenError('已取消', 'cancelled')
+          const output = await synthesizeSpeech(upstream, {
+            model: request.model,
+            text: chunk.text,
+            ...request.instructions === undefined ? {} : { instructions: request.instructions },
+            seed: candidateSeed + index * 101,
+            collapseGuard: request.collapseGuard,
+          }, {
+            ...refAudio === undefined ? {} : { refAudio },
+            ...refText === undefined ? {} : { refText },
+            ...signal === undefined ? {} : { signal },
+          })
+          attempts += output.attempts
+          meanVolumeDb = meanVolumeDb === undefined ? output.meanVolumeDb : Math.min(meanVolumeDb, output.meanVolumeDb ?? meanVolumeDb)
+          durationTotal += output.duration ?? 0
+          const file = `${dir}/c${candidate}-chunk${index}.wav`
+          await import('node:fs/promises').then(fs => fs.writeFile(file, output.bytes))
+          chunkFiles.push(file)
+          paragraphAfter.push(chunk.paragraphAfter)
+        }
+        const joined = `${dir}/candidate-${candidate}-joined.wav`
+        await concatSpeechFiles({
+          files: chunkFiles,
+          paragraphAfter,
+          sentenceGapMs: request.sentenceGapMs ?? 250,
+          paragraphGapMs: request.paragraphGapMs ?? 600,
+          outputFile: joined,
+        })
+        const processed = `${dir}/candidate-${candidate}.wav`
+        // Loudness normalisation is part of the audition contract: candidates
+        // must be comparable without one take winning merely by being louder.
+        await processSpeechFile(joined, processed, request.post, true)
+        const bytes = await import('node:fs/promises').then(fs => fs.readFile(processed))
+        const measuredDuration = await probeAudioDuration(processed)
+        takes.push({
+          bytes,
+          mime: 'audio/wav',
+          ...measuredDuration === undefined ? { duration: Number((durationTotal + Math.max(0, chunks.length - 1) * ((request.sentenceGapMs ?? 250) / 1000)).toFixed(3)) } : { duration: measuredDuration },
+          candidate,
+          seed: candidateSeed,
+          chunks: chunks.length,
+          attempts,
+          ...meanVolumeDb === undefined ? {} : { meanVolumeDb },
+        })
+      }
+    } finally {
+      await import('node:fs/promises').then(fs => fs.rm(dir, { recursive: true, force: true })).catch(() => {})
+    }
+
+    const effective: SpeechGenerateRequest = { ...request, seed: baseSeed, priceCny, channel: upstream.channelName }
+    try {
+      const history = await appendSpeechHistory(effective, takes, { warnings })
+      return {
+        audios: history[0]?.audios ?? [],
+        history,
+        model: request.model,
+        priceCny,
+        chunkCount: chunks.length,
+        ...warnings.length === 0 ? {} : { warnings },
+      }
+    } catch (error) {
+      return {
+        audios: [],
+        model: request.model,
+        priceCny,
+        chunkCount: chunks.length,
+        ...warnings.length === 0 ? {} : { warnings },
+        historyError: error instanceof Error ? error.message : String(error),
+      }
+    }
   }
 
   /**

@@ -47,6 +47,7 @@ import { makeOutfitRoutes } from './outfit-reference-routes.ts'
 import { stageEncodeSession, stagePutFrame } from './stage-encode.ts'
 import { readDramaProject, readProjectImage } from './drama-project.ts'
 import { writeDramaDocument, writeDramaOutput } from './drama-write.ts'
+import { makeVoiceRoutes } from './voice-routes.ts'
 
 /** Cap on JSON request bodies (settings ops and generate payloads are small). */
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024
@@ -1314,6 +1315,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
   }
 
   return [
+    ...makeVoiceRoutes({ runtime: deps.runtime, bindHost: deps.bindHost, canvas: deps.canvas, bgm: deps.bgm }),
     ...modelRoutes,
     ...gatewayRoutes,
     ...makeOutfitRoutes({ guard, readJsonBody, writeJson }),

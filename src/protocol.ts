@@ -344,6 +344,32 @@ export const MUSIC_API = {
   lyricsTimingTranscribe: '/api/dsh-imagegen/music/lyrics-timing/transcribe',
 } as const
 
+/** Voice workbench endpoints. Speech generation is synchronous upstream but queued locally. */
+export const VOICE_API = {
+  models: '/api/dsh-imagegen/voice/models',
+  estimate: '/api/dsh-imagegen/voice/estimate',
+  submit: '/api/dsh-imagegen/voice/tasks/submit',
+  list: '/api/dsh-imagegen/voice/tasks/list',
+  get: '/api/dsh-imagegen/voice/tasks/get',
+  cancel: '/api/dsh-imagegen/voice/tasks/cancel',
+  retry: '/api/dsh-imagegen/voice/tasks/retry',
+  historyList: '/api/dsh-imagegen/voice/history/list',
+  historyRemove: '/api/dsh-imagegen/voice/history/remove',
+  historyClear: '/api/dsh-imagegen/voice/history/clear',
+  file: '/api/dsh-imagegen/voice/file',
+  canvasImport: '/api/dsh-imagegen/voice/canvas-import',
+  mixVideo: '/api/dsh-imagegen/voice/mix-video',
+  voicesList: '/api/dsh-imagegen/voice/voices/list',
+  voicesCreate: '/api/dsh-imagegen/voice/voices/create',
+  voicesUpdate: '/api/dsh-imagegen/voice/voices/update',
+  voicesRemove: '/api/dsh-imagegen/voice/voices/remove',
+  voiceFile: '/api/dsh-imagegen/voice/voice-file',
+  projectsList: '/api/dsh-imagegen/voice/projects/list',
+  projectsSave: '/api/dsh-imagegen/voice/projects/save',
+  projectsRemove: '/api/dsh-imagegen/voice/projects/remove',
+  dramaExport: '/api/dsh-imagegen/voice/drama/export',
+} as const
+
 /**
  * Code-render route family: the second production path, beside the model APIs.
  *
@@ -981,6 +1007,184 @@ export interface CodeRenderApiResult {
 /** `video` renders an MP4 here; `image` renders a PNG here. */
 export type CodeTarget = 'video' | 'image'
 
+
+/** Speech model family inferred from a gateway model id. */
+export type SpeechFamily = 'breeze' | 'drama'
+
+/** User-facing speech model ids currently deployed on the gateway. */
+export type SpeechModel = 'tts2' | 'tts3'
+
+/** One speech-model availability row shown by the voice workbench. */
+export interface SpeechModelInfo {
+  id: SpeechModel
+  family: SpeechFamily
+  label: string
+  available: boolean
+  sampleRate: number
+  maxChars: number
+  priceCny: number
+  capabilities: {
+    design: boolean
+    clone: boolean
+    direction: boolean
+    events: boolean
+    multiSpeaker: boolean
+  }
+}
+
+/** Optional local post-processing. It runs on this machine and is free. */
+export interface SpeechPostProcess {
+  speed?: number
+  gainDb?: number
+  pitchSemitones?: number
+}
+
+/** One queued speech render. Text may be chunked host-side; candidates are independent paid calls. */
+export interface SpeechGenerateRequest {
+  purpose: 'speak' | 'design' | 'clone-test' | 'drama-line'
+  model: SpeechModel
+  text: string
+  voiceId?: string
+  instructions?: string
+  candidates?: number
+  seed?: number
+  channelId?: string
+  channel?: string
+  priceCny?: number
+  post?: SpeechPostProcess
+  sentenceGapMs?: number
+  paragraphGapMs?: number
+  collapseGuard?: boolean
+  /** Drama lineage, when one line of a script is being rendered. */
+  projectId?: string
+  lineId?: string
+  role?: string
+}
+
+/** One generated speech asset. */
+export interface SpeechAudioAsset {
+  url: string
+  mime: string
+  bytes: number
+  duration?: number
+  candidate: number
+  seed?: number
+  chunks: number
+  attempts?: number
+  meanVolumeDb?: number
+}
+
+/** One row of persisted speech history. */
+export interface SpeechHistoryEntry {
+  id: string
+  createdAt: number
+  title: string
+  purpose: SpeechGenerateRequest['purpose']
+  model: SpeechModel
+  text: string
+  instructions?: string
+  voiceId?: string
+  voiceName?: string
+  channel?: string
+  priceCny?: number
+  seed?: number
+  chunkCount: number
+  candidates: number
+  audios: SpeechAudioAsset[]
+  projectId?: string
+  lineId?: string
+  role?: string
+  warnings?: string[]
+}
+
+export interface SpeechGenerateResult {
+  audios: SpeechAudioAsset[]
+  history?: SpeechHistoryEntry[]
+  model: SpeechModel
+  priceCny?: number
+  chunkCount: number
+  warnings?: string[]
+  historyError?: string
+}
+
+export interface SpeechTask {
+  id: string
+  request: SpeechGenerateRequest
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown'
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  error?: string
+  result?: SpeechGenerateResult
+}
+
+export interface SpeechTaskSummary extends Omit<SpeechTask, 'result'> {
+  resultAvailable: boolean
+  resultAudios?: SpeechAudioAsset[]
+  resultEntryId?: string
+  resultHistoryError?: string
+}
+
+/** A reusable reference voice in the voice library. */
+export interface VoicePreset {
+  id: string
+  name: string
+  direction: string
+  guidance?: number
+  model?: SpeechModel
+}
+
+export interface VoiceRecord {
+  id: string
+  name: string
+  tags: string[]
+  source: 'builtin' | 'design' | 'clone' | 'take'
+  refText: string
+  file: string
+  url: string
+  duration: number
+  sampleRate: number
+  designInstruction?: string
+  origin?: { repo: string; url: string; commit: string; license: string; path?: string; assetUrl?: string }
+  presets: VoicePreset[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** One parsed drama line. `start` is present for SRT imports. */
+export interface VoiceDramaLine {
+  id: string
+  role: string
+  text: string
+  direction?: string
+  paragraphAfter?: boolean
+  start?: number
+  end?: number
+  voiceId?: string
+  presetId?: string
+  model?: SpeechModel
+  takeId?: string
+  locked?: boolean
+}
+
+export interface VoiceDramaProject {
+  id: string
+  name: string
+  script: string
+  lines: VoiceDramaLine[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** Metadata written into every exported drama ZIP. */
+export interface VoiceDramaManifest {
+  version: 1
+  project: string
+  exportedAt: number
+  timelineSeconds: number
+  lines: Array<{ id: string; role: string; text: string; start: number; end: number; takeId?: string; model?: SpeechModel }>
+  roles: string[]
+}
 
 /** The play modes exposed by the music workbench. M1 ships `song`; the rest are routed seams. */
 export type MusicPlay = 'song' | 'instrumental' | 'cover' | 'score' | 'video-bgm'
@@ -2942,6 +3146,8 @@ export type DiagnosticPhase =
   // Music is the same submit → poll → download shape, kept as separate phases
   // so a gateway/task failure can be told apart without reading model names.
   | 'music-submit' | 'music-poll' | 'music-download'
+  // Offline speech is one synchronous paid POST; there is no poll/download leg.
+  | 'speech-submit' | 'speech-models'
   // Reference media for providers that only accept public HTTPS URLs has to be
   // uploaded before the submit; that leg fails on its own terms (size, format,
   // expiry) and needs its own phase to be readable.
