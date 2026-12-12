@@ -9,6 +9,84 @@
 - Only the generated CC0 GLB assets are included. The CharacterCreator
   application code is GPLv3 and is not bundled or linked.
 
+
+## Bundled reference voices
+
+The reference wavs under `assets/voices/` are normalized copies (mono, 24 kHz,
+16-bit, loudness-normalized) of upstream example clips. Their exact transcripts
+and source paths are recorded in `assets/voices/manifest.json`; no transcript is
+inferred or written by this project. Clips whose upstream licence was
+noncommercial or unclear are not bundled.
+
+### FunAudioLLM/CosyVoice
+
+- Source: https://github.com/FunAudioLLM/CosyVoice
+- License: Apache-2.0
+- Reviewed commit: `06becc8476ae40d1cb9afe8143e7311e650a301c`
+- Candidate reviewed but not bundled: `asset/zero_shot_prompt.wav` failed the
+  project's real-gateway pitch-match validation on one target model.
+
+### SparkAudio/Spark-TTS
+
+- Source: https://github.com/SparkAudio/Spark-TTS
+- License: Apache-2.0
+- Reviewed commit: `2f1ea9082400547242641f5271b6f941c9f439d1`
+- Bundled clip: `example/prompt_audio.wav` as
+  `assets/voices/spark-zh-male-announcer/prompt.wav`.
+
+### stepfun-ai/Step-Audio2
+
+- Source: https://github.com/stepfun-ai/Step-Audio2
+- License: Apache-2.0
+- Reviewed commit: `76e272b56c3917a8d7188f18bbb5a65dfc8a0845`
+- Bundled clips: `assets/multi-turn-round1-听说荡口古镇从下个月开始取消门票了，你知道这事吗。.wav`
+  and `assets/give_me_a_brief_introduction_to_the_great_wall.wav`.
+- Candidate reviewed but not bundled: `assets/帮我查一下今天上证指数的开盘价是多少.wav`
+  failed the real-gateway collapse check on one target model.
+
+### SWivid/F5-TTS
+
+- Source: https://github.com/SWivid/F5-TTS
+- License: MIT
+- Reviewed commit: `aed054c8d7f5f2ad1d9e87901b45bb8b1edbe3ba`
+- Bundled clip: `src/f5_tts/infer/examples/basic/basic_ref_en.wav` as
+  `assets/voices/f5-en-male-narrator/prompt.wav`.
+
+### OpenBMB/VoxCPM
+
+- Source: https://github.com/OpenBMB/VoxCPM
+- License: Apache-2.0
+- Reviewed commit: `300e4260b509066151d623dc9c0aa922cf82232b`
+- Candidate reviewed but not bundled: `examples/example.wav` failed the
+  project's real-gateway pitch-match validation on one target model.
+
+### coqui-ai/TTS / LJ Speech
+
+- Source: https://github.com/coqui-ai/TTS
+- License of host repository: MPL-2.0; the LJ Speech dataset itself is public domain.
+- Reviewed commit: `dbf1a08a0d4e47fdad6172e433eeb34bc6b13b4e`
+- Bundled clip: `tests/data/ljspeech/wavs/LJ001-0001.wav` as
+  `assets/voices/ljspeech-en-female/prompt.wav`.
+
+### QwenLM/Qwen3-TTS
+
+- Source: https://github.com/QwenLM/Qwen3-TTS
+- License: Apache-2.0
+- Reviewed commit: `022e286b98fbec7e1e916cb940cdf532cd9f488e`
+- Bundled clips: the official `clone_1.wav` and `clone_2.wav` example assets
+  referenced by `examples/test_model_12hz_base.py` from the project's pinned
+  Qianwen object-storage URLs. The exact reference URLs and transcripts are in
+  `assets/voices/manifest.json`.
+
+### modelscope/FunASR
+
+- Source: https://github.com/modelscope/FunASR
+- License: MIT
+- Reviewed commit: `a88f2d15366327d88924db50326fba7f29e9881a`
+- Bundled clip: `web-pages/product-site/assets/audio/speech-sample.wav` as
+  `assets/voices/funasr-zh-male-demo/prompt.wav`; the transcript is published in
+  the same repository's product-site template.
+
 The bundled prompt snapshots under `src/templates/` include material from the
 following projects. Image assets are not bundled; they are fetched on demand
 from the URLs recorded in the snapshot metadata, so how stable those URLs are

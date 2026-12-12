@@ -57,6 +57,9 @@ const WRITE_MARKERS = [
   /\bappendVideoHistory\s*\(/,
   /\bstageEncodeSession\s*\(/,
   /\/video\/history\/remove\b/,
+  // 语音历史与音色库。
+  /\bappendSpeechHistory\s*\(/,
+  /\bcreateVoice\s*\(/,
   // 图片历史与画廊。
   /\bappendHistory\s*\(/,
   /\bappendGallery\s*\(/,

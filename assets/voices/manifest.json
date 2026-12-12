@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "voices": [
+    {
+      "id": "spark-zh-male-announcer",
+      "name": "中文男声 · 醇厚播报",
+      "tags": [
+        "中文",
+        "男声",
+        "播报",
+        "成熟"
+      ],
+      "refText": "吃燕窝就选燕之屋，本节目由26年专注高品质燕窝的燕之屋冠名播出。豆奶牛奶换着喝，营养更均衡，本节目由豆本豆豆奶特约播出。",
+      "duration": 9.953,
+      "sampleRate": 24000,
+      "origin": {
+        "repo": "SparkAudio/Spark-TTS",
+        "url": "https://github.com/SparkAudio/Spark-TTS",
+        "commit": "2f1ea9082400547242641f5271b6f941c9f439d1",
+        "license": "Apache-2.0",
+        "path": "example/prompt_audio.wav"
+      }
+    },
+    {
+      "id": "step-zh-female-conversation",
+      "name": "中文女声 · 日常对话",
+      "tags": [
+        "中文",
+        "女声",
+        "对话",
+        "自然"
+      ],
+      "refText": "听说荡口古镇从下个月开始取消门票了，你知道这事吗。",
+      "duration": 5.271,
+      "sampleRate": 24000,
+      "origin": {
+        "repo": "stepfun-ai/Step-Audio2",
+        "url": "https://github.com/stepfun-ai/Step-Audio2",
+        "commit": "76e272b56c3917a8d7188f18bbb5a65dfc8a0845",
+        "license": "Apache-2.0",
+        "path": "assets/multi-turn-round1-听说荡口古镇从下个月开始取消门票了，你知道这事吗。.wav"
+      }
+    },
+    {
+      "id": "step-en-male-query",
+      "name": "English male · concise question",
+      "tags": [
+        "English",
+        "male",
+        "assistant",
+        "concise"
+      ],
+      "refText": "Give me a brief introduction to the Great Wall.",
+      "duration": 3.78,
+      "sampleRate": 24000,
+      "origin": {
+        "repo": "stepfun-ai/Step-Audio2",
+        "url": "https://github.com/stepfun-ai/Step-Audio2",
+        "commit": "76e272b56c3917a8d7188f18bbb5a65dfc8a0845",
+        "license": "Apache-2.0",
+        "path": "assets/give_me_a_brief_introduction_to_the_great_wall.wav"
+      }
+    },
+    {
+      "id": "f5-en-male-narrator",
+      "name": "English male · calm narration",
+      "tags": [
+        "English",
+        "male",
+        "narration",
+        "calm"
+      ],
+      "refText": "Some call me nature, others call me mother nature.",
+      "duration": 5.333,
+      "sampleRate": 24000,
+      "origin": {
+        "repo": "SWivid/F5-TTS",
+        "url": "https://github.com/SWivid/F5-TTS",
+        "commit": "aed054c8d7f5f2ad1d9e87901b45bb8b1edbe3ba",
+        "license": "MIT",
+        "path": "src/f5_tts/infer/examples/basic/basic_ref_en.wav"
+      }
+    },
+    {
+      "id": "ljspeech-en-female",
+      "name": "English female · literary narration",
+      "tags": [
+        "English",
+        "female",
+        "narration",
+        "public-domain"
+      ],
+      "refText": "Printing, in the only sense with which we are at present concerned, differs from most if not from all the arts and crafts represented in the Exhibition",
+      "duration": 9.655,
+      "sampleRate": 24000,
+      "origin": {
+        "repo": "coqui-ai/TTS (LJ Speech clip)",
+        "url": "https://github.com/coqui-ai/TTS",
+        "commit": "dbf1a08a0d4e47fdad6172e433eeb34bc6b13b4e",
+        "license": "Public domain (LJ Speech); host repository MPL-2.0",
+        "path": "tests/data/ljspeech/wavs/LJ001-0001.wav"
+      }
+    },
+    {
+      "id": "qwen-zh-female-news",
+      "name": "中文女声 · 新闻语速",
+      "tags": [
+        "中文",
+        "女声",
+        "新闻",
+        "清亮"
+      ],
+      "refText": "甚至出现交易几乎停滞的情况。",
+      "origin": {
+        "repo": "QwenLM/Qwen3-TTS",
+        "url": "https://github.com/QwenLM/Qwen3-TTS",
+        "commit": "022e286b98fbec7e1e916cb940cdf532cd9f488e",
+        "license": "Apache-2.0",
+        "path": "examples/test_model_12hz_base.py",
+        "assetUrl": "https://qianwen-res.oss-cn-beijing.aliyuncs.com/Qwen3-TTS-Repo/clone_1.wav"
+      },
+      "duration": 4.204,
+      "sampleRate": 24000
+    },
+    {
+      "id": "qwen-en-female-emotive",
+      "name": "English female · expressive",
+      "tags": [
+        "English",
+        "female",
+        "expressive",
+        "dramatic"
+      ],
+      "refText": "Okay. Yeah. I resent you. I love you. I respect you. But you know what? You blew it! And thanks to you.",
+      "origin": {
+        "repo": "QwenLM/Qwen3-TTS",
+        "url": "https://github.com/QwenLM/Qwen3-TTS",
+        "commit": "022e286b98fbec7e1e916cb940cdf532cd9f488e",
+        "license": "Apache-2.0",
+        "path": "examples/test_model_12hz_base.py",
+        "assetUrl": "https://qianwen-res.oss-cn-beijing.aliyuncs.com/Qwen3-TTS-Repo/clone_2.wav"
+      },
+      "duration": 8.08,
+      "sampleRate": 24000
+    },
+    {
+      "id": "funasr-zh-male-demo",
+      "name": "中文男声 · 产品讲解",
+      "tags": [
+        "中文",
+        "男声",
+        "讲解",
+        "稳重"
+      ],
+      "refText": "欢迎大家来体验达摩院推出的语音识别模型。",
+      "origin": {
+        "repo": "modelscope/FunASR",
+        "url": "https://github.com/modelscope/FunASR",
+        "commit": "a88f2d15366327d88924db50326fba7f29e9881a",
+        "license": "MIT",
+        "path": "web-pages/product-site/assets/audio/speech-sample.wav"
+      },
+      "duration": 5.547,
+      "sampleRate": 24000
+    }
+  ]
+}
