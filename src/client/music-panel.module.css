@@ -206,6 +206,18 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
 .advancedGrid .field:nth-child(3), .advancedGrid .field:nth-child(4) { grid-column: span 1; }
 
 
+.priceBox {
+  border-radius: var(--dsw-radius-md);
+  padding: 10px 11px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 28%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.priceLine { font-size: 13px; font-weight: 750; color: var(--dsw-alias-label-primary); }
+.priceReason { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+
 .notice,
 .error {
   border-radius: var(--dsw-radius-md);
