@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
-import type { MusicVideoTarget, SpeechGenerateRequest, SpeechHistoryEntry, SpeechModel, SpeechModelInfo, SpeechTaskSummary, VideoHistoryEntry, VoiceDramaLine, VoiceRecord } from '../protocol.ts'
+import type { MusicVideoTarget, SpeechGenerateRequest, SpeechHistoryEntry, SpeechModel, SpeechModelInfo, SpeechTaskSummary, VideoHistoryEntry, VoiceDramaLine, VoiceDramaProject, VoiceRecord } from '../protocol.ts'
 import { SPEECH_PRICE_CNY, SPEECH_MODEL_FAMILY } from '../speech-model-catalog.ts'
 import { formatPriceCny } from '../music-model-catalog.ts'
 import { chunkSpeechText, parseVoiceScript, parseVoiceSrt } from '../speech-text.ts'
@@ -134,6 +134,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   // 多角色对白
   const [projectId, setProjectId] = useState(() => `drama-${Date.now().toString(36)}`)
   const [projectName, setProjectName] = useState(tt('voice.drama.defaultName'))
+  const [projects, setProjects] = useState<VoiceDramaProject[]>([])
   const [script, setScript] = useState('')
   const [lines, setLines] = useState<VoiceDramaLine[]>([])
   const [cast, setCast] = useState<Record<string, { voiceId: string; model: SpeechModel; presetId: string }>>({})
@@ -154,14 +155,18 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   const refreshTasks = useCallback(async (): Promise<void> => {
     try { setTasks(await api.voiceTaskList()) } catch { /* transient poll failure */ }
   }, [api])
+  const refreshProjects = useCallback(async (): Promise<void> => {
+    try { setProjects(await api.voiceProjectsList()) } catch { /* saved projects are non-fatal */ }
+  }, [api])
 
   useEffect(() => {
     if (!active) return
     void refreshVoices()
     void refreshHistory()
     void refreshTasks()
+    void refreshProjects()
     void api.voiceModels().then(setModels).catch(() => { setModels([]) })
-  }, [active, api, refreshVoices, refreshHistory, refreshTasks])
+  }, [active, api, refreshVoices, refreshHistory, refreshTasks, refreshProjects])
 
   const hasLive = tasks.some(task => task.status === 'queued' || task.status === 'running')
   useEffect(() => {
@@ -283,6 +288,31 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     } catch (caught) { setError(errorMessage(caught)) }
   }, [api, refreshVoices, refreshTasks])
 
+  const loadProject = (id: string): void => {
+    const project = projects.find(row => row.id === id)
+    if (project === undefined) return
+    setProjectId(project.id)
+    setProjectName(project.name)
+    setScript(project.script)
+    setLines(project.lines)
+    const nextCast: Record<string, { voiceId: string; model: SpeechModel; presetId: string }> = {}
+    for (const line of project.lines) {
+      if (nextCast[line.role] === undefined) {
+        nextCast[line.role] = { voiceId: line.voiceId ?? '', model: line.model ?? 'tts3', presetId: line.presetId ?? '' }
+      }
+    }
+    setCast(nextCast)
+    setNotice(tt('voice.notice.projectLoaded'))
+  }
+
+  const newProject = (): void => {
+    setProjectId(`drama-${Date.now().toString(36)}`)
+    setProjectName(tt('voice.drama.defaultName'))
+    setScript('')
+    setLines([])
+    setCast({})
+  }
+
   const parseScript = useCallback((input = script): void => {
     const parsed = parseVoiceScript(input)
     setLines(parsed.map(line => ({ ...line, ...cast[line.role] !== undefined ? { voiceId: cast[line.role].voiceId, model: cast[line.role].model, presetId: cast[line.role].presetId } : {} })))
@@ -361,6 +391,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     try {
       const saved = await api.voiceProjectSave({ id: projectId, name: projectName, script, lines })
       setProjectId(saved.id)
+      await refreshProjects()
       setNotice(tt('voice.notice.projectSaved'))
     } catch (caught) { setError(errorMessage(caught)) }
   }
@@ -565,6 +596,16 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
           <div className={css.field}>
             <label className={css.label}>{tt('voice.field.projectName')}</label>
             <input className={css.input} value={projectName} onChange={event => setProjectName(event.target.value)} />
+          </div>
+          <div className={css.field}>
+            <label className={css.label}>{tt('voice.field.savedProjects')}</label>
+            <div className={css.cardActions}>
+              <select className={css.input} value={projects.some(project => project.id === projectId) ? projectId : ''} onChange={event => { if (event.target.value !== '') loadProject(event.target.value) }}>
+                <option value="">{tt('voice.project.choose')}</option>
+                {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+              <button type="button" className={css.smallButton} onClick={newProject}>{tt('voice.project.new')}</button>
+            </div>
           </div>
           <div className={css.field}>
             <div className={css.labelRow}><label className={css.label}>{tt('voice.field.script')}</label><div className={css.cardActions}><input type="file" accept=".txt,.md,.srt" onChange={event => { void importScriptFile(event.target.files?.[0]) }} /><button type="button" className={css.linkButton} onClick={() => { setScript(PODCAST_TEMPLATE); setLines(parseVoiceScript(PODCAST_TEMPLATE)) }}>{tt('voice.action.podcastTemplate')}</button></div></div>
