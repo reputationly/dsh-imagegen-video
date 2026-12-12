@@ -338,7 +338,7 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; voices: VoiceRecord[] }>(response)).voices
   }
 
-  async voiceCreate(input: { mode: 'upload' | 'take'; name: string; refText: string; audioDataUrl?: string; trimStart?: number; trimEnd?: number; takeId?: string; tags?: string[]; source?: 'clone' | 'design' | 'take'; designInstruction?: string }): Promise<VoiceRecord> {
+  async voiceCreate(input: { mode: 'upload' | 'take' | 'project-auto'; name: string; refText?: string; audioDataUrl?: string; trimStart?: number; trimEnd?: number; takeId?: string; tags?: string[]; source?: 'clone' | 'design' | 'take'; designInstruction?: string; projectId?: string; role?: string }): Promise<VoiceRecord> {
     const response = await fetch(VOICE_API.voicesCreate, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
     return (await readEnvelope<{ ok: true; voice: VoiceRecord }>(response)).voice
   }

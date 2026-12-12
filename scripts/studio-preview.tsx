@@ -151,9 +151,18 @@ const VOICE_MODELS: SpeechModelInfo[] = [
 ]
 
 const previewAudio = { url: previewWavDataUri(1.2), mime: 'audio/wav', bytes: 19_244, duration: 4.8, candidate: 1, seed: 620251, chunks: 1, attempts: 1, meanVolumeDb: -20.4 }
-const voiceLibrary: VoiceRecord[] = [
-  { id: 'spark-zh-male-announcer', name: '中文男声 · 醇厚播报', tags: ['中文', '男声', '播报'], source: 'builtin', refText: '吃燕窝就选燕之屋，本节目由26年专注高品质燕窝的燕之屋冠名播出。', file: 'prompt.wav', url: previewWavDataUri(1), duration: 9.953, sampleRate: 24_000, origin: { repo: 'SparkAudio/Spark-TTS', url: 'https://github.com/SparkAudio/Spark-TTS', commit: '2f1ea9082400547242641f5271b6f941c9f439d1', license: 'Apache-2.0', path: 'example/prompt_audio.wav' }, presets: [{ id: 'news', name: '新闻播报', direction: '稳重、清晰、语速适中' }], createdAt: 0, updatedAt: 0 },
-  { id: 'qwen-zh-female-news', name: '中文女声 · 新闻语速', tags: ['中文', '女声', '新闻'], source: 'builtin', refText: '甚至出现交易几乎停滞的情况。', file: 'prompt.wav', url: previewWavDataUri(1), duration: 4.204, sampleRate: 24_000, origin: { repo: 'QwenLM/Qwen3-TTS', url: 'https://github.com/QwenLM/Qwen3-TTS', commit: '022e286b98fbec7e1e916cb940cdf532cd9f488e', license: 'Apache-2.0', path: 'examples/test_model_12hz_base.py' }, presets: [], createdAt: 0, updatedAt: 0 },
+
+/**
+ * Optional real-playback injection. The visual harness serves synthetic data
+ * URIs by default; a harness wired to the real voice routes can instead hand
+ * over real history entries, real library voices and a real mixdown URL, so
+ * the panel's audio elements prove that host-served takes actually load.
+ */
+const realVoice = (window as unknown as { __VOICE_REAL__?: { history?: SpeechHistoryEntry[]; voices?: VoiceRecord[]; mixdownUrl?: string; project?: VoiceDramaProject } }).__VOICE_REAL__
+
+const voiceLibrary: VoiceRecord[] = realVoice?.voices ?? [
+  { id: 'funasr-zh-male-demo', name: '中文男声 · 演示朗读', tags: ['中文', '男声', '朗读'], source: 'builtin', refText: '欢迎大家来体验达摩院推出的语音识别模型。', file: 'prompt.wav', url: previewWavDataUri(1), duration: 3.9, sampleRate: 24_000, origin: { repo: 'modelscope/FunASR', url: 'https://github.com/modelscope/FunASR', license: 'MIT' }, presets: [{ id: 'news', name: '新闻播报', direction: '稳重、清晰、语速适中' }], createdAt: 0, updatedAt: 0 },
+  { id: 'step-zh-female-conversation', name: '中文女声 · 日常对话', tags: ['中文', '女声', '对话'], source: 'builtin', refText: '你怎么一个人在这儿，她人呢？', file: 'prompt.wav', url: previewWavDataUri(1), duration: 2.5, sampleRate: 24_000, origin: { repo: 'stepfun-ai/Step-Audio2', url: 'https://github.com/stepfun-ai/Step-Audio2', license: 'Apache-2.0' }, presets: [], createdAt: 0, updatedAt: 0 },
   { id: 'preview-designed-voice', name: '雨后旁白', tags: ['设计', '女声', '安静'], source: 'design', refText: '今晚的风很轻，我们慢慢把这件事说清楚。', file: 'preview.wav', url: previewWavDataUri(1), duration: 5.2, sampleRate: 24_000, designInstruction: '年轻女性，声音清亮而克制。', presets: [{ id: 'soft', name: '轻声旁白', direction: '音量放低，语速放慢，像在深夜里说话' }], createdAt: Date.now() - 1000 * 60 * 20, updatedAt: Date.now() - 1000 * 60 * 20 },
 ]
 
@@ -237,7 +246,9 @@ if (new URLSearchParams(window.location.search).get('music') === 'history') {
   ]
 }
 
-if (new URLSearchParams(window.location.search).get('voice') === 'history') {
+if (new URLSearchParams(window.location.search).get('voice') === 'history' && realVoice?.history !== undefined) {
+  speechHistory = realVoice.history
+} else if (new URLSearchParams(window.location.search).get('voice') === 'history') {
   speechHistory = [
     {
       id: 'preview-voice-entry-1', createdAt: Date.now() - 1000 * 60 * 8, title: '今晚的风很轻', purpose: 'speak', model: 'tts3',
@@ -251,7 +262,7 @@ if (new URLSearchParams(window.location.search).get('voice') === 'history') {
     },
     {
       id: 'preview-voice-entry-3', createdAt: Date.now() - 1000 * 60 * 65, title: '今天我们请来了声音设计师', purpose: 'drama-line', model: 'tts3',
-      text: '今天我们请来了声音设计师林舟，先跟大家打个招呼吧。', voiceId: 'spark-zh-male-announcer', voiceName: '中文男声 · 醇厚播报', channel: 'MaaS', priceCny: 0.3,
+      text: '今天我们请来了声音设计师林舟，先跟大家打个招呼吧。', voiceId: 'designed-zh-male-announcer', voiceName: '中文男声 · 成熟播音', channel: 'MaaS', priceCny: 0.3,
       chunkCount: 1, candidates: 1, audios: [{ ...previewAudio, candidate: 1 }], projectId: 'preview-drama', lineId: 'line-2', role: '主持人',
     },
   ]
@@ -380,10 +391,17 @@ const api = {
   }),
   voiceUpdate: async () => voiceLibrary,
   voiceRemove: async () => voiceLibrary,
-  voiceProjectsList: async (): Promise<VoiceDramaProject[]> => [],
+  voiceProjectsList: async (): Promise<VoiceDramaProject[]> => realVoice?.project !== undefined ? [realVoice.project] : [],
   voiceProjectSave: async (project: Omit<VoiceDramaProject, 'createdAt' | 'updatedAt'>): Promise<VoiceDramaProject> => ({ ...project, createdAt: Date.now(), updatedAt: Date.now() }),
   voiceCanvasImport: async (): Promise<CanvasAssetRef> => ({ assetId: 'preview-voice-asset', url: previewWavDataUri(1), mime: 'audio/wav', bytes: 19_244, name: 'preview-voice.wav' }),
   voiceMixVideo: async () => ({ entryId: 'preview-video-mixed', video: { url: previewWavDataUri(1), mime: 'video/mp4', duration: 8 } }),
+  voiceDramaPreview: async (): Promise<Blob> => {
+    if (realVoice?.mixdownUrl !== undefined) {
+      const response = await fetch(realVoice.mixdownUrl)
+      if (response.ok) return await response.blob()
+    }
+    return new Blob([new Uint8Array(0)], { type: 'audio/wav' })
+  },
   voiceDramaExport: async () => new Blob([new Uint8Array([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])], { type: 'application/zip' }),
   taskList: async () => [],
   templatesSample: async (count: number): Promise<TemplateSample[]> => Array
@@ -464,6 +482,8 @@ const sessions = {
 
 /** The container the harness page reserves for the studio. */
 function hostNode(): HTMLDivElement {
+  const reserved = document.querySelector<HTMLDivElement>('[data-studio-preview-root]')
+  if (reserved !== null) return reserved
   const element = document.createElement('div')
   element.dataset.studioPreviewRoot = ''
   document.body.append(element)

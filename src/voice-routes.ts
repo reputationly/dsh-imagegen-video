@@ -17,7 +17,7 @@ import { publishVideoBytes } from './clip-compose.ts'
 import { VOICE_API, type MusicVideoTarget, type SpeechGenerateRequest, type SpeechModel, type VoiceDramaLine, type VoiceDramaManifest, type VoiceDramaProject, type VoicePreset } from './protocol.ts'
 import { chunkSpeechText } from './speech-text.ts'
 import { estimateSpeechPrice, SPEECH_MODEL_FAMILY, speechModelInfos, validateSpeechRequestShape } from './speech-model-catalog.ts'
-import { clearSpeechHistory, createVoice, listSpeechHistory, listVoiceProjects, listVoices, readSpeechFile, readVoiceAudio, removeSpeechHistory, removeVoice, removeVoiceProject, saveVoiceProject, updateVoice } from './voice-store.ts'
+import { clearSpeechHistory, createVoice, listSpeechHistory, listVoiceProjects, listVoices, readProjectAutoVoice, readSpeechFile, readVoiceAudio, removeSpeechHistory, removeVoice, removeVoiceProject, saveVoiceProject, updateVoice } from './voice-store.ts'
 import { probeAudioDuration, renderDramaMix, voiceTempDir } from './voice-media.ts'
 import { computeDramaTimeline, dramaRoleFileName } from './voice-drama.ts'
 import { dramaSrt } from './speech-text.ts'
@@ -396,8 +396,24 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
       handler: async (req, res) => {
         if (!guard(req, res, 'POST', deps.bindHost)) return
         const body = await readJsonBody(req)
-        const mode = body?.mode === 'take' ? 'take' : 'upload'
+        const mode = body?.mode === 'take' ? 'take' : body?.mode === 'project-auto' ? 'project-auto' : 'upload'
         try {
+          if (mode === 'project-auto') {
+            const projectId = typeof body?.projectId === 'string' ? body.projectId : ''
+            const role = typeof body?.role === 'string' ? body.role : ''
+            const locked = projectId === '' || role === '' ? undefined : await readProjectAutoVoice(projectId, role)
+            if (locked === undefined) { json(res, { ok: false, code: 'voice-auto-missing', message: '这个角色还没有自动锁定的参考音频' }); return }
+            const voice = await createVoice({
+              name: typeof body?.name === 'string' ? body.name : '未命名音色',
+              tags: parseTags(body?.tags),
+              source: 'take',
+              refText: locked.autoVoice.refText,
+              sourceFile: locked.path,
+              trimStart: 0,
+            })
+            json(res, { ok: true, voice, voices: await listVoices() })
+            return
+          }
           if (mode === 'take') {
             const takeId = typeof body?.takeId === 'string' ? body.takeId : ''
             const found = await resolveTake(takeId)

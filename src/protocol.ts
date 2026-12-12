@@ -1060,6 +1060,8 @@ export interface SpeechGenerateRequest {
   projectId?: string
   lineId?: string
   role?: string
+  /** 1-based position of the drama line, recorded on the auto-locked role reference. */
+  lineNumber?: number
 }
 
 /** One generated speech asset. */
@@ -1073,6 +1075,8 @@ export interface SpeechAudioAsset {
   chunks: number
   attempts?: number
   meanVolumeDb?: number
+  /** True when the collapse guard exhausted its retry and the audio still looks silent or truncated. */
+  suspectedCollapse?: boolean
 }
 
 /** One row of persisted speech history. */
@@ -1146,7 +1150,7 @@ export interface VoiceRecord {
   duration: number
   sampleRate: number
   designInstruction?: string
-  origin?: { repo: string; url: string; commit: string; license: string; path?: string; assetUrl?: string }
+  origin?: { repo: string; url?: string; commit?: string; license: string; path?: string; assetUrl?: string; designInstruction?: string }
   presets: VoicePreset[]
   createdAt: number
   updatedAt: number
@@ -1168,11 +1172,22 @@ export interface VoiceDramaLine {
   locked?: boolean
 }
 
+export interface VoiceProjectAutoVoice {
+  lineId: string
+  lineNumber: number
+  refText: string
+  file: string
+  duration: number
+  createdAt: number
+}
+
 export interface VoiceDramaProject {
   id: string
   name: string
   script: string
   lines: VoiceDramaLine[]
+  /** Per-role locked references captured from the first generated uncast line. */
+  autoVoices?: Record<string, VoiceProjectAutoVoice>
   createdAt: number
   updatedAt: number
 }

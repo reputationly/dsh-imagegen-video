@@ -135,6 +135,8 @@ export interface SpeechEngineOutput {
   meanVolumeDb?: number
   attempts: number
   seed?: number
+  /** True when the final attempt still measures silent or truncated for its text. */
+  suspectedCollapse?: boolean
 }
 
 async function postSpeechOnce(upstream: SpeechUpstreamConfig, body: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ bytes: Buffer; mime: string }> {
@@ -223,6 +225,11 @@ export async function synthesizeSpeech(
           measureVolume(file).catch((): { meanVolumeDb?: number } => ({})),
           probeAudioDuration(file).catch(() => undefined),
         ])
+        // The retry budget is exhausted (or the guard is off). The audio is
+        // still returned — deleting paid output would hide it from the user —
+        // but a collapse measurement is carried as an explicit flag so the
+        // take list can warn instead of presenting it as a clean take.
+        const collapsed = speechCollapsed(volume, duration, request.text)
         return {
           bytes: output.bytes,
           mime: output.mime,
@@ -230,6 +237,7 @@ export async function synthesizeSpeech(
           ...volume.meanVolumeDb === undefined ? {} : { meanVolumeDb: volume.meanVolumeDb },
           attempts: attempt + 1,
           ...seed === undefined ? {} : { seed },
+          ...collapsed ? { suspectedCollapse: true } : {},
         }
       }
       const file = path.join(dir, `probe-${attempt}.wav`)

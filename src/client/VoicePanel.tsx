@@ -179,9 +179,10 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     const timer = window.setInterval(() => {
       void refreshTasks()
       void refreshHistory()
+      void refreshProjects()
     }, POLL_INTERVAL_MS)
     return () => { window.clearInterval(timer) }
-  }, [active, hasLive, refreshTasks, refreshHistory])
+  }, [active, hasLive, refreshTasks, refreshHistory, refreshProjects])
 
   const speakVoice = voices.find(voice => voice.id === speakVoiceId)
   const speakPreset = speakVoice?.presets.find(preset => preset.id === speakPresetId)
@@ -326,10 +327,33 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     setCast({})
   }
 
+  // Parsing auto-casts every role to a distinct library voice: tts3 without a
+  // reference is a random voice per request, so 不选音色 must be a deliberate
+  // choice, never the accidental default. Chinese roles prefer Chinese voices.
+  const autoCast = useCallback((parsed: VoiceDramaLine[]): Record<string, { voiceId: string; model: SpeechModel; presetId: string }> => {
+    const zh = voices.filter(voice => voice.tags.some(tag => tag.includes('中文')))
+    const en = voices.filter(voice => voice.tags.some(tag => tag.toLowerCase().includes('english') || tag.includes('英文')))
+    const roleHasChinese = (role: string): boolean => parsed.some(line => line.role === role && /[\u4e00-\u9fff]/.test(line.text))
+    const next = { ...cast }
+    const used = new Set(Object.values(next).map(row => row.voiceId).filter(voiceId => voiceId !== ''))
+    for (const role of [...new Set(parsed.map(line => line.role))]) {
+      if ((next[role]?.voiceId ?? '') !== '') continue
+      const preferred = roleHasChinese(role) ? zh : en
+      const pool = preferred.length > 0 ? preferred : voices
+      if (pool.length === 0) continue
+      const fresh = pool.find(voice => !used.has(voice.id)) ?? pool[0]
+      next[role] = { voiceId: fresh.id, model: next[role]?.model ?? 'tts3', presetId: next[role]?.presetId ?? '' }
+      used.add(fresh.id)
+    }
+    return next
+  }, [voices, cast])
+
   const parseScript = useCallback((input = script): void => {
     const parsed = parseVoiceScript(input)
-    setLines(parsed.map(line => ({ ...line, ...cast[line.role] !== undefined ? { voiceId: cast[line.role].voiceId, model: cast[line.role].model, presetId: cast[line.role].presetId } : {} })))
-  }, [script, cast])
+    const nextCast = autoCast(parsed)
+    setCast(nextCast)
+    setLines(parsed.map(line => ({ ...line, ...nextCast[line.role] !== undefined ? { voiceId: nextCast[line.role].voiceId, model: nextCast[line.role].model, presetId: nextCast[line.role].presetId } : {} })))
+  }, [script, autoCast])
 
   const importScriptFile = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
@@ -337,13 +361,17 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
     if (/^WEBVTT|\d{2}:\d{2}:\d{2}[,.]\d+/m.test(text) && text.includes('-->')) {
       const parsed = parseVoiceSrt(text)
       const timed = parsed.lines
+      const nextCast = autoCast(timed)
+      setCast(nextCast)
       setScript(timed.map(line => `${line.role}：${line.text}`).join('\n'))
-      setLines(timed)
+      setLines(timed.map(line => ({ ...line, ...nextCast[line.role] !== undefined ? { voiceId: nextCast[line.role].voiceId, model: nextCast[line.role].model, presetId: nextCast[line.role].presetId } : {} })))
       if (parsed.warnings.length > 0) setNotice(parsed.warnings.join(' '))
     } else {
       setScript(text)
       const parsed = parseVoiceScript(text)
-      setLines(parsed)
+      const nextCast = autoCast(parsed)
+      setCast(nextCast)
+      setLines(parsed.map(line => ({ ...line, ...nextCast[line.role] !== undefined ? { voiceId: nextCast[line.role].voiceId, model: nextCast[line.role].model, presetId: nextCast[line.role].presetId } : {} })))
     }
   }
 
@@ -384,6 +412,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
         projectId,
         lineId: line.id,
         role: line.role,
+        lineNumber: lines.findIndex(row => row.id === line.id) + 1 || 1,
       })
       await refreshTasks()
     } catch (caught) { setError(errorMessage(caught)) } finally {
@@ -414,6 +443,20 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
   useEffect(() => () => {
     if (previewObjectUrl.current !== '') URL.revokeObjectURL(previewObjectUrl.current)
   }, [])
+
+  const currentProject = projects.find(project => project.id === projectId)
+  const autoVoices = currentProject?.autoVoices ?? {}
+
+  const saveAutoVoice = async (role: string): Promise<void> => {
+    const name = window.prompt(tt('voice.prompt.voiceName'), `${role} · ${tt('voice.drama.autoVoiceName')}`)
+    if (name === null || name.trim() === '') return
+    setError(null)
+    try {
+      await api.voiceCreate({ mode: 'project-auto', projectId, role, name: name.trim() })
+      await refreshVoices()
+      setNotice(tt('voice.notice.voiceSaved'))
+    } catch (caught) { setError(errorMessage(caught)) }
+  }
 
   const saveProject = async (): Promise<void> => {
     try {
@@ -480,7 +523,8 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
         <div className={css.historyTitle}>{tt('voice.take.candidate', { count: audio.candidate })}</div>
         <div className={css.historyTime}>{audio.duration === undefined ? '' : `${audio.duration.toFixed(1)}s`}</div>
       </div>
-      <audio controls preload="none" src={audio.url} className={css.player} />
+      <audio controls preload="metadata" src={audio.url} className={css.player} />
+      {audio.suspectedCollapse === true ? <div className={css.warning}>{tt('voice.take.suspectedCollapse')}</div> : null}
       <div className={css.historyMeta}>{entry.model} · seed {audio.seed ?? entry.seed ?? '—'} · {tt('voice.take.chunks', { count: audio.chunks })}{audio.attempts !== undefined && audio.attempts > audio.chunks ? ` · ${tt('voice.take.retried', { count: audio.attempts })}` : ''}</div>
       <div className={css.cardActions}>
         <a className={css.smallButton} href={audio.url} download>{tt('voice.action.download')}</a>
@@ -649,7 +693,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
             </div>
           </div>
           <div className={css.field}>
-            <div className={css.labelRow}><label className={css.label}>{tt('voice.field.script')}</label><div className={css.cardActions}><input type="file" accept=".txt,.md,.srt" onChange={event => { void importScriptFile(event.target.files?.[0]) }} /><button type="button" className={css.linkButton} onClick={() => { setScript(PODCAST_TEMPLATE); setLines(parseVoiceScript(PODCAST_TEMPLATE)) }}>{tt('voice.action.podcastTemplate')}</button></div></div>
+            <div className={css.labelRow}><label className={css.label}>{tt('voice.field.script')}</label><div className={css.cardActions}><input type="file" accept=".txt,.md,.srt" onChange={event => { void importScriptFile(event.target.files?.[0]) }} /><button type="button" className={css.linkButton} onClick={() => { setScript(PODCAST_TEMPLATE); const parsed = parseVoiceScript(PODCAST_TEMPLATE); const nextCast = autoCast(parsed); setCast(nextCast); setLines(parsed.map(line => ({ ...line, ...nextCast[line.role] !== undefined ? { voiceId: nextCast[line.role].voiceId, model: nextCast[line.role].model, presetId: nextCast[line.role].presetId } : {} }))) }}>{tt('voice.action.podcastTemplate')}</button></div></div>
             <textarea className={`${css.textarea} ${css.scoreBox}`} value={script} onChange={event => setScript(event.target.value)} placeholder={tt('voice.drama.scriptPlaceholder')} />
             <div className={css.cardActions}><button type="button" className={css.smallButton} onClick={() => parseScript()}>{tt('voice.action.parseScript')}</button><button type="button" className={css.smallButton} onClick={() => { void saveProject() }}>{tt('voice.action.saveProject')}</button></div>
           </div>
@@ -671,6 +715,11 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
                 <option value="">{tt('voice.preset.none')}</option>
                 {voices.find(voice => voice.id === cast[role]?.voiceId)?.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
               </select> : null}
+              {(cast[role]?.voiceId ?? '') === '' && autoVoices[role] !== undefined ? <div className={css.cardActions}>
+                <span className={css.hint}>{tt('voice.drama.autoLocked', { line: autoVoices[role].lineNumber })}</span>
+                <button type="button" className={css.linkButton} onClick={() => { void saveAutoVoice(role) }}>{tt('voice.action.saveVoice')}</button>
+              </div> : null}
+              {(cast[role]?.voiceId ?? '') === '' && autoVoices[role] === undefined ? <div className={css.hint}>{tt('voice.drama.noVoiceHint')}</div> : null}
             </div>)}
           </div> : null}
           <div className={css.priceBox}><div className={css.priceLine}>{tt('voice.price.drama', { price: formatPriceCny(Number(dramaCost.toFixed(2))) })}</div><div className={css.priceReason}>{tt('voice.drama.priceHint')}</div></div>
@@ -688,7 +737,7 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
                 {entries.slice(0, 2).map(entry => entry.audios.map(audio => {
                   const id = takeId(entry.id, audio.candidate)
                   return <div key={id} className={css.cardActions}>
-                    <audio controls preload="none" src={audio.url} className={css.player} />
+                    <audio controls preload="metadata" src={audio.url} className={css.player} />
                     <button type="button" className={css.smallButton} data-active={line.takeId === id} onClick={() => chooseTake(line, id)}>{line.takeId === id ? tt('voice.drama.chosen') : tt('voice.action.choose')}</button>
                   </div>
                 }))}
@@ -725,10 +774,10 @@ export function VoicePanel({ api, active = true, onAddTakeToCanvas, videoHistory
               <div className={css.cardActions}><button type="button" className={css.smallButton} onClick={() => { void saveVoiceEdit(voice) }}>{tt('voice.action.save')}</button><button type="button" className={css.linkButton} onClick={() => setEditingVoice(null)}>{tt('voice.action.cancelEdit')}</button></div>
             </> : <>
               <div className={css.historyTitleRow}><strong>{voice.name}</strong><span>{sourceLabel(voice.source)} · {voice.duration.toFixed(1)}s</span></div>
-              <audio controls preload="none" src={voice.url} className={css.player} />
+              <audio controls preload="metadata" src={voice.url} className={css.player} />
               <div className={css.historyMeta}>{voice.tags.join(' · ') || tt('voice.library.noTags')} · {voice.sampleRate / 1000}kHz</div>
               <div className={css.hint}>{tt('voice.library.refText')}：{voice.refText}</div>
-              {voice.origin !== undefined ? <div className={css.hint}>{tt('voice.library.origin')}：{voice.origin.repo} · {voice.origin.license} · {voice.origin.commit.slice(0, 10)}</div> : null}
+              {voice.origin !== undefined ? <div className={css.hint}>{tt('voice.library.origin')}：{voice.origin.repo} · {voice.origin.license}{voice.origin.commit === undefined ? '' : ` · ${voice.origin.commit.slice(0, 10)}`}</div> : null}
               {voice.designInstruction !== undefined ? <div className={css.hint}>{tt('voice.library.designInstruction')}：{voice.designInstruction}</div> : null}
               <div className={css.cardActions}>
                 {voice.source !== 'builtin' ? <button type="button" className={css.smallButton} onClick={() => startVoiceEdit(voice)}>{tt('voice.action.edit')}</button> : null}

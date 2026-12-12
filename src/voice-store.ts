@@ -11,7 +11,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SpeechAudioAsset, SpeechGenerateRequest, SpeechHistoryEntry, VoiceDramaProject, VoicePreset, VoiceRecord } from './protocol.ts'
+import type { SpeechAudioAsset, SpeechGenerateRequest, SpeechHistoryEntry, VoiceDramaProject, VoicePreset, VoiceProjectAutoVoice, VoiceRecord } from './protocol.ts'
 import { VOICE_API } from './protocol.ts'
 import { imageDataRoot } from './image-storage-path.ts'
 import { normalizeVoiceReference, probeAudioDuration, voiceTempDir } from './voice-media.ts'
@@ -32,6 +32,7 @@ function voicesIndexPath(): string { return path.join(voicesRoot(), 'index.json'
 function speechIndexPath(): string { return path.join(speechRoot(), 'index.json') }
 function speechPendingPath(): string { return path.join(speechRoot(), 'pending-tasks.json') }
 function projectsIndexPath(): string { return path.join(projectsRoot(), 'index.json') }
+function projectsFilesRoot(): string { return path.join(projectsRoot(), 'files') }
 function packagedVoicesRoot(): string { return fileURLToPath(new URL('../assets/voices/', import.meta.url)) }
 
 let mutation: Promise<void> = Promise.resolve()
@@ -114,7 +115,7 @@ interface BuiltinManifestRow {
   refText: string
   duration: number
   sampleRate?: number
-  origin: { repo: string; url: string; commit: string; license: string; path?: string; assetUrl?: string }
+  origin: { repo: string; url?: string; commit?: string; license: string; path?: string; assetUrl?: string; designInstruction?: string }
   presets?: VoicePreset[]
 }
 
@@ -310,7 +311,7 @@ function extensionForSpeech(mime: string): string {
 /** Persist one finished speech render and prepend its history entry. */
 export async function appendSpeechHistory(
   request: SpeechGenerateRequest,
-  takes: Array<{ bytes: Buffer; mime: string; duration?: number; candidate: number; seed?: number; chunks: number; attempts?: number; meanVolumeDb?: number }>,
+  takes: Array<{ bytes: Buffer; mime: string; duration?: number; candidate: number; seed?: number; chunks: number; attempts?: number; meanVolumeDb?: number; suspectedCollapse?: boolean }>,
   extra: { warnings?: string[] } = {},
 ): Promise<SpeechHistoryEntry[]> {
   return await mutate(async () => {
@@ -330,6 +331,7 @@ export async function appendSpeechHistory(
         chunks: take.chunks,
         ...take.attempts === undefined ? {} : { attempts: take.attempts },
         ...take.meanVolumeDb === undefined ? {} : { meanVolumeDb: take.meanVolumeDb },
+        ...take.suspectedCollapse === true ? { suspectedCollapse: true } : {},
       })
     }
     const entry: SpeechHistoryEntry = {
@@ -417,18 +419,92 @@ export async function listVoiceProjects(): Promise<VoiceDramaProject[]> {
 export async function saveVoiceProject(project: VoiceDramaProject): Promise<VoiceDramaProject[]> {
   return await mutate(async () => {
     const projects = await listVoiceProjects()
-    const next = [{ ...project, updatedAt: Date.now() }, ...projects.filter(row => row.id !== project.id)]
+    const existing = projects.find(row => row.id === project.id)
+    const autoVoices = { ...existing?.autoVoices, ...project.autoVoices }
+    const merged: VoiceDramaProject = {
+      ...project,
+      ...Object.keys(autoVoices).length === 0 ? {} : { autoVoices },
+      updatedAt: Date.now(),
+    }
+    const next = [merged, ...projects.filter(row => row.id !== project.id)]
     await writeJsonRows(projectsIndexPath(), 'projects', next)
     return next
   })
 }
 
+function autoVoiceFileName(projectId: string, role: string): string {
+  let hash = 0
+  for (const char of `${projectId}:${role}`) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return `${projectId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60) || 'project'}-${hash.toString(36)}.wav`
+}
+
+/**
+ * Lock an uncast drama role to the voice of its first generated line. The
+ * audio is copied into the project store rather than borrowed from speech
+ * history, because history retention must never break a locked role.
+ */
+export async function saveProjectAutoVoice(projectId: string, role: string, input: {
+  lineId: string
+  lineNumber: number
+  refText: string
+  bytes: Buffer
+  duration: number
+}): Promise<VoiceDramaProject | undefined> {
+  return await mutate(async () => {
+    const projects = await listVoiceProjects()
+    const existing = projects.find(row => row.id === projectId)
+    if (existing?.autoVoices?.[role] !== undefined) return existing
+    await fs.mkdir(projectsFilesRoot(), { recursive: true })
+    const file = autoVoiceFileName(projectId, role)
+    await fs.writeFile(path.join(projectsFilesRoot(), file), input.bytes)
+    const autoVoice: VoiceProjectAutoVoice = {
+      lineId: input.lineId,
+      lineNumber: Math.max(1, Math.round(input.lineNumber)),
+      refText: input.refText,
+      file,
+      duration: input.duration,
+      createdAt: Date.now(),
+    }
+    const base: VoiceDramaProject = existing ?? {
+      id: projectId,
+      name: '未命名对白项目',
+      script: '',
+      lines: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    const merged: VoiceDramaProject = { ...base, autoVoices: { ...base.autoVoices, [role]: autoVoice }, updatedAt: Date.now() }
+    await writeJsonRows(projectsIndexPath(), 'projects', [merged, ...projects.filter(row => row.id !== projectId)])
+    return merged
+  })
+}
+
+/** Read a locked project auto voice as the gateway reference shape. */
+export async function readProjectAutoVoice(projectId: string, role: string): Promise<{ dataUri: string; autoVoice: VoiceProjectAutoVoice; path: string; size: number } | undefined> {
+  const project = (await listVoiceProjects()).find(row => row.id === projectId)
+  const autoVoice = project?.autoVoices?.[role]
+  if (autoVoice === undefined) return undefined
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,100}\.wav$/.test(autoVoice.file)) return undefined
+  const file = path.join(projectsFilesRoot(), autoVoice.file)
+  try {
+    const bytes = await fs.readFile(file)
+    return { dataUri: `data:audio/wav;base64,${bytes.toString('base64')}`, autoVoice, path: file, size: bytes.byteLength }
+  } catch { return undefined }
+}
+
+
 export async function removeVoiceProject(id: string): Promise<VoiceDramaProject[] | undefined> {
   return await mutate(async () => {
     const projects = await listVoiceProjects()
-    if (!projects.some(project => project.id === id)) return undefined
+    const removed = projects.find(project => project.id === id)
+    if (removed === undefined) return undefined
     const next = projects.filter(project => project.id !== id)
     await writeJsonRows(projectsIndexPath(), 'projects', next)
+    for (const autoVoice of Object.values(removed.autoVoices ?? {})) {
+      if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,100}\.wav$/.test(autoVoice.file)) {
+        await fs.rm(path.join(projectsFilesRoot(), autoVoice.file), { force: true }).catch(() => {})
+      }
+    }
     return next
   })
 }

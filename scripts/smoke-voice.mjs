@@ -121,6 +121,13 @@ await check('V5 stubbed engine rejects non-audio 200, surfaces Chinese gateway e
     assert.equal(output.mime, 'audio/wav')
   } finally { globalThis.fetch = originalFetch }
 
+  globalThis.fetch = async () => audioResponse(silentBytes)
+  try {
+    const collapsed = await host.synthesizeSpeech({ apiUrl: 'http://upstream.test/v1', apiKey: 'sk-smoke' }, { model: 'tts3', text: '这一句合成出来几乎是静音的。', seed: 20 })
+    assert.equal(collapsed.attempts, 2, 'the guard retried exactly once before giving up')
+    assert.equal(collapsed.suspectedCollapse, true, 'an exhausted retry is flagged instead of returned as a clean take')
+  } finally { globalThis.fetch = originalFetch }
+
   globalThis.fetch = async () => new Response('{"error":{"message":"不是音频"}}', { status: 200, headers: { 'content-type': 'application/json' } })
   try {
     await assert.rejects(() => host.synthesizeSpeech({ apiUrl: 'http://upstream.test/v1', apiKey: 'sk-smoke' }, { model: 'tts2', text: '短句。', collapseGuard: false }), error => error.code === 'not-audio')
@@ -238,9 +245,15 @@ await check('V9 packaged builtin voices have licensed origins, exact transcripts
   const manifest = JSON.parse(readFileSync(new URL('../assets/voices/manifest.json', import.meta.url), 'utf8'))
   assert(manifest.voices.length >= 8)
   for (const voice of manifest.voices) {
-    assert.match(voice.origin.license, /Apache-2\.0|MIT|Public domain|CC0|CC-BY/)
+    const designed = voice.origin.license === 'generated; see NOTICE'
+    if (!designed) assert.match(voice.origin.license, /Apache-2\.0|MIT|Public domain|CC0|CC-BY/)
     assert(voice.refText.trim().length > 0)
-    assert.match(voice.origin.commit, /^[0-9a-f]{40}$/)
+    if (designed) {
+      assert.equal(voice.origin.repo, 'designed with tts2 (Breeze TTS 2) via MaaS')
+      assert(typeof voice.origin.designInstruction === 'string' && voice.origin.designInstruction.trim().length > 0)
+    } else {
+      assert.match(voice.origin.commit, /^[0-9a-f]{40}$/)
+    }
     const file = new URL(`../assets/voices/${voice.id}/prompt.wav`, import.meta.url)
     assert(statSync(file).size > 20_000)
     assert(voice.duration >= 3 && voice.duration <= 15)
@@ -249,6 +262,46 @@ await check('V9 packaged builtin voices have licensed origins, exact transcripts
   const listed = await host.listBuiltinVoices()
   assert.equal(listed.length, manifest.voices.length)
   assert(listed.every(voice => voice.source === 'builtin'))
+})
+
+await check('V10 no-reference tts3 chains chunk 1 into later chunks and locks uncast drama roles', async () => {
+  const runtime = new host.ImageGenerationRuntime(() => ({
+    defaultChannelId: 'maas',
+    channels: [{ id: 'maas', name: 'MaaS', apiUrl: 'http://upstream.test/v1', apiUrlFull: false, models: [], videoModels: [], apiKey: 'sk-smoke' }],
+  }))
+  const originalFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) })
+    return audioResponse(toneBytes)
+  }
+  try {
+    const result = await runtime.runSpeech({ purpose: 'speak', model: 'tts3', text: '第一句台词。\n\n第二句台词。\n\n第三句台词。', candidates: 1, seed: 42 })
+    assert.equal(result.chunkCount, 3)
+    const speech = calls.filter(call => call.url.includes('/audio/speech')).map(call => call.body)
+    assert.equal(speech.length, 3)
+    assert.equal(speech[0].ref_audio, undefined, 'chunk 1 rolls the random voice')
+    assert.equal(typeof speech[1].ref_audio, 'string', 'chunk 2 clones the chained first chunk')
+    assert.equal(typeof speech[2].ref_audio, 'string', 'chunk 3 clones the chained first chunk')
+    assert.equal(speech[1].ref_text, speech[0].input, 'the chain reference transcript is the exact sent text of chunk 1')
+    assert.equal(speech[2].ref_text, speech[0].input)
+    assert.equal(speech[1].ref_audio, speech[2].ref_audio, 'one candidate keeps one voice across all its chunks')
+
+    calls.length = 0
+    await runtime.runSpeech({ purpose: 'drama-line', model: 'tts3', text: '甲的第一句。', candidates: 1, seed: 43, projectId: 'smoke-project', lineId: 'line-1', role: '甲', lineNumber: 1 })
+    const projects = await host.listVoiceProjects()
+    const project = projects.find(row => row.id === 'smoke-project')
+    assert(project !== undefined, 'the auto voice is persisted on the project')
+    assert.equal(project.autoVoices['甲'].lineNumber, 1)
+    assert(project.autoVoices['甲'].refText.includes('甲的第一句'), 'the locked transcript is the exact sent text')
+
+    calls.length = 0
+    await runtime.runSpeech({ purpose: 'drama-line', model: 'tts3', text: '甲的第二句。', candidates: 1, seed: 44, projectId: 'smoke-project', lineId: 'line-2', role: '甲', lineNumber: 2 })
+    const secondLine = calls.filter(call => call.url.includes('/audio/speech')).map(call => call.body)
+    assert.equal(secondLine.length >= 1, true)
+    assert.equal(typeof secondLine[0].ref_audio, 'string', 'the second line of the locked role clones the first line instead of rolling again')
+    assert.equal(secondLine[0].ref_text, project.autoVoices['甲'].refText)
+  } finally { globalThis.fetch = originalFetch }
 })
 
 console.log(results.join('\n'))

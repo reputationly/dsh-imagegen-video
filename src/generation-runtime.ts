@@ -21,8 +21,8 @@ import { applyPlan, adoptPlan, planVideo, requirePrompt, VideoPlanError, type Ch
 import { describeVideoModel } from './video-model-catalog.ts'
 import { appendVideoHistory } from './video-store.ts'
 import { appendMusicHistory, readPendingMusicTasks, removePendingMusicTask, writePendingMusicTask } from './music-store.ts'
-import { appendSpeechHistory, readPendingSpeechTasks, removePendingSpeechTask, voiceReferenceDataUri, writePendingSpeechTask } from './voice-store.ts'
-import { concatSpeechFiles, probeAudioDuration, processSpeechFile, voiceTempDir } from './voice-media.ts'
+import { appendSpeechHistory, readPendingSpeechTasks, readProjectAutoVoice, removePendingSpeechTask, saveProjectAutoVoice, voiceReferenceDataUri, writePendingSpeechTask } from './voice-store.ts'
+import { concatSpeechFiles, probeAudioDuration, processSpeechFile, speechCollapsed, voiceTempDir } from './voice-media.ts'
 import { findTool } from './video-tools.ts'
 import { appendHistory } from './history-store.ts'
 import { GenerationTaskQueue } from './task-queue.ts'
@@ -298,8 +298,28 @@ export class ImageGenerationRuntime {
       refAudio = reference.dataUri
       refText = reference.voice.refText
     }
+    // An uncast drama role is consistent across the project: once its first
+    // line locked a voice, later lines clone that locked reference instead of
+    // rolling a new random voice per line.
+    let roleLockMissing = false
+    if (refAudio === undefined && family === 'drama' && request.purpose === 'drama-line'
+        && request.projectId !== undefined && request.role !== undefined) {
+      const locked = await readProjectAutoVoice(request.projectId, request.role)
+      if (locked !== undefined) {
+        refAudio = locked.dataUri
+        refText = locked.autoVoice.refText
+      } else {
+        roleLockMissing = true
+      }
+    }
     const warnings = [...new Set(chunks.flatMap(chunk => shapeSpeechChunk(chunk.text, family, request.instructions).warnings))]
-    const takes: Array<{ bytes: Buffer; mime: string; duration?: number; candidate: number; seed?: number; chunks: number; attempts?: number; meanVolumeDb?: number }> = []
+    const takes: Array<{ bytes: Buffer; mime: string; duration?: number; candidate: number; seed?: number; chunks: number; attempts?: number; meanVolumeDb?: number; suspectedCollapse?: boolean }> = []
+    // tts3 without a reference picks a random voice per request. The chain
+    // contract: chunk 1 of each candidate becomes the reference for the rest
+    // of that candidate, so one take never changes speaker between chunks.
+    const chainWanted = refAudio === undefined && family === 'drama'
+    const chainFailures: string[] = []
+    let firstChunkCapture: { bytes: Buffer; text: string; duration: number } | undefined
     const dir = await voiceTempDir()
     try {
       for (let candidate = 1; candidate <= candidates; candidate += 1) {
@@ -308,9 +328,15 @@ export class ImageGenerationRuntime {
         let attempts = 0
         let meanVolumeDb: number | undefined
         let durationTotal = 0
+        let suspectedCollapse = false
+        let chainRef: { dataUri: string; text: string } | undefined
         const candidateSeed = baseSeed + candidate - 1
+        try {
         for (const [index, chunk] of chunks.entries()) {
           if (signal?.aborted === true) throw new SpeechGenError('已取消', 'cancelled')
+          const shaped = shapeSpeechChunk(chunk.text, family, request.instructions)
+          const chunkRefAudio = chainWanted && index > 0 ? chainRef?.dataUri : refAudio
+          const chunkRefText = chainWanted && index > 0 ? chainRef?.text : refText
           const output = await synthesizeSpeech(upstream, {
             model: request.model,
             text: chunk.text,
@@ -318,17 +344,42 @@ export class ImageGenerationRuntime {
             seed: candidateSeed + index * 101,
             collapseGuard: request.collapseGuard,
           }, {
-            ...refAudio === undefined ? {} : { refAudio },
-            ...refText === undefined ? {} : { refText },
+            ...chunkRefAudio === undefined ? {} : { refAudio: chunkRefAudio },
+            ...chunkRefText === undefined ? {} : { refText: chunkRefText },
             ...signal === undefined ? {} : { signal },
           })
           attempts += output.attempts
           meanVolumeDb = meanVolumeDb === undefined ? output.meanVolumeDb : Math.min(meanVolumeDb, output.meanVolumeDb ?? meanVolumeDb)
           durationTotal += output.duration ?? 0
+          if (output.suspectedCollapse === true) suspectedCollapse = true
+          if (chainWanted && index === 0) {
+            const usable = output.duration !== undefined && output.duration <= 15
+              && !speechCollapsed({ meanVolumeDb: output.meanVolumeDb }, output.duration, chunk.text)
+            if (!usable && chunks.length > 1) {
+              throw new SpeechGenError('tts3 不选音色时，首段音频必须短于 15 秒且清晰，才能锁定后续分段的音色；本次首段不满足。请从音色库选择一个音色后重试', 'voice-chain-unusable')
+            }
+            if (usable) {
+              chainRef = { dataUri: `data:audio/wav;base64,${output.bytes.toString('base64')}`, text: shaped.input }
+              if (candidate === 1 && output.duration !== undefined) {
+                firstChunkCapture = { bytes: output.bytes, text: shaped.input, duration: output.duration }
+              }
+            }
+          }
           const file = `${dir}/c${candidate}-chunk${index}.wav`
           await import('node:fs/promises').then(fs => fs.writeFile(file, output.bytes))
           chunkFiles.push(file)
           paragraphAfter.push(chunk.paragraphAfter)
+        }
+        } catch (error) {
+          // A candidate whose first chunk cannot anchor the chain fails on its
+          // own: other candidates may still produce consistent takes, and the
+          // failure reaches the user as an explicit warning instead of a bill
+          // for the remaining chunks.
+          if (error instanceof SpeechGenError && error.code === 'voice-chain-unusable') {
+            chainFailures.push(`候选 ${candidate}：${error.message}`)
+            continue
+          }
+          throw error
         }
         const joined = `${dir}/candidate-${candidate}-joined.wav`
         await concatSpeechFiles({
@@ -353,12 +404,30 @@ export class ImageGenerationRuntime {
           chunks: chunks.length,
           attempts,
           ...meanVolumeDb === undefined ? {} : { meanVolumeDb },
+          ...suspectedCollapse ? { suspectedCollapse: true } : {},
         })
       }
     } finally {
       await import('node:fs/promises').then(fs => fs.rm(dir, { recursive: true, force: true })).catch(() => {})
     }
 
+    if (takes.length === 0) {
+      throw new SpeechGenError(chainFailures[0] ?? '语音合成没有产出可用候选', 'voice-chain-unusable')
+    }
+    if (chainFailures.length > 0) warnings.push(...chainFailures)
+    // The first generated line of an uncast role becomes that role's locked
+    // reference for the rest of the project. Persisted only when the capture
+    // is a legal clone reference; otherwise the next line tries again.
+    if (roleLockMissing && chainWanted && firstChunkCapture !== undefined
+        && request.projectId !== undefined && request.role !== undefined && request.lineId !== undefined) {
+      await saveProjectAutoVoice(request.projectId, request.role, {
+        lineId: request.lineId,
+        lineNumber: request.lineNumber ?? 1,
+        refText: firstChunkCapture.text,
+        bytes: firstChunkCapture.bytes,
+        duration: firstChunkCapture.duration,
+      }).catch(() => undefined)
+    }
     const effective: SpeechGenerateRequest = { ...request, seed: baseSeed, priceCny, channel: upstream.channelName }
     try {
       const history = await appendSpeechHistory(effective, takes, { warnings })
