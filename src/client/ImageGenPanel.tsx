@@ -36,7 +36,7 @@ import { GatewayStatus, gatewayCopyKey } from './gateway-status.tsx'
 import { SignalsButton, SignalsPanel } from './SignalsPanel.tsx'
 import { GenerationLoading } from './GenerationLoading.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
-import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, MusicHistoryEntry, ProductSetDraft, ProductSetSlot, SpeechHistoryEntry, VideoHistoryEntry, VideoTaskSummary, MusicVideoTarget } from '../protocol.ts'
+import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, MusicHistoryEntry, ProductSetDraft, ProductSetSlot, SpeechHistoryEntry, VideoHistoryEntry, VideoTaskSummary, MusicVideoTarget, UpdateInfo } from '../protocol.ts'
 import { AGENT_IMAGE_API } from '../protocol.ts'
 import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-scope.ts'
 import { imageModelOptions, videoModelOptions } from './settings-scope.ts'
@@ -725,6 +725,8 @@ const MODE_LABEL_KEYS = {
 } as const satisfies Record<(typeof MODE_TABS)[number], ImageGenKey>
 
 /** The primary shelf: one entry per modality, plus the two cross-modal surfaces. */
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60_000
+
 const PRIMARY_NAV_KEYS = ['image', 'video', 'music', 'voice', 'canvas', 'assets'] as const
 type PrimaryNavKey = (typeof PRIMARY_NAV_KEYS)[number]
 
@@ -1165,6 +1167,10 @@ export function ImageGenPanel(props: {
   const [workspace, setWorkspace] = useState<PanelWorkspace>('normal')
   /** Remember which 生图 playbook the user was in while they visit another modality. */
   const lastImageContextRef = useRef<{ workspace: PanelWorkspace; tab: PanelTab }>({ workspace: 'normal', tab: 'text' })
+  /** Set only when the dist release ledger has a build newer than this one. */
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null)
+  const [updateOpen, setUpdateOpen] = useState(false)
+  const updateAreaRef = useRef<HTMLSpanElement | null>(null)
   const [canvasImportRequest, setCanvasImportRequest] = useState<CanvasImportRequest | undefined>()
   /**
    * The clip a 「配乐」 click is about, handed to the music workspace once.
@@ -1173,6 +1179,46 @@ export function ImageGenPanel(props: {
    * panel back into video-bgm every time the user returns to it.
    */
   const [musicVideoTarget, setMusicVideoTarget] = useState<MusicVideoTarget | undefined>()
+  // Upgrade reminders are a hard requirement (docs/requirements.md): opening the
+  // studio checks once, then on visibility and every 30 minutes. A missing
+  // network or a malformed ledger must leave the studio usable and silent.
+  useEffect(() => {
+    const readUpdate = api.updateCheck?.bind(api)
+    if (readUpdate === undefined) return
+    let disposed = false
+    let checking = false
+    const check = (): void => {
+      if (checking) return
+      checking = true
+      void readUpdate()
+        .then(info => {
+          if (disposed) return
+          setAvailableUpdate(info.updateAvailable ? info : null)
+          if (!info.updateAvailable) setUpdateOpen(false)
+        })
+        .catch(() => { /* update discovery is optional; the studio still works offline */ })
+        .finally(() => { checking = false })
+    }
+    check()
+    const timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS)
+    const onVisibility = (): void => { if (document.visibilityState === 'visible') check() }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [api])
+  useEffect(() => {
+    if (!updateOpen) return
+    const close = (event: PointerEvent): void => {
+      const target = event.target
+      if (target instanceof Node && updateAreaRef.current?.contains(target) === true) return
+      setUpdateOpen(false)
+    }
+    window.addEventListener('pointerdown', close, true)
+    return () => { window.removeEventListener('pointerdown', close, true) }
+  }, [updateOpen])
   /** Switch to a normal-generation tab, leaving any task workspace. */
   const openTab = (next: PanelTab): void => {
     setWorkspace('normal')
@@ -4061,6 +4107,37 @@ export function ImageGenPanel(props: {
         />
         </div>
         <span className={css.panelHeaderActions}>
+          {availableUpdate !== null ? (
+            <span ref={updateAreaRef} className={css.updateArea}>
+              <button
+                type="button"
+                className={css.updateButton}
+                data-update-available=""
+                aria-haspopup="dialog"
+                aria-expanded={updateOpen}
+                title={tt('update.available', { version: availableUpdate.latestVersion, current: availableUpdate.currentVersion })}
+                onClick={() => { setUpdateOpen(open => !open) }}
+              >
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 2.5v7" /><path d="M5.5 7L8 9.5 10.5 7" /><path d="M3 11.5v1A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-1" /></svg>
+                {tt('update.button', { version: availableUpdate.latestVersion })}
+              </button>
+              {updateOpen ? (
+                <section className={css.updatePopover} role="dialog" aria-label={tt('update.title')}>
+                  <header className={css.updatePopoverHeader}>
+                    <span className={css.updatePopoverHeading}>
+                      <strong>{tt('update.title')}</strong>
+                      <small>{tt('update.available', { version: availableUpdate.latestVersion, current: availableUpdate.currentVersion })}</small>
+                    </span>
+                    <button type="button" className={css.updateClose} aria-label={tt('update.close')} title={tt('update.close')} onClick={() => { setUpdateOpen(false) }}>×</button>
+                  </header>
+                  <div className={css.updateBody}>{tt('update.instructions')}</div>
+                  <footer className={css.updatePopoverFooter}>
+                    <a className={css.updateRelease} href={availableUpdate.releaseUrl} target="_blank" rel="noreferrer">{tt('update.release')}</a>
+                  </footer>
+                </section>
+              ) : null}
+            </span>
+          ) : null}
           <Button
             variant={chatOpen ? 'outline' : 'ghost'}
             size="sm"

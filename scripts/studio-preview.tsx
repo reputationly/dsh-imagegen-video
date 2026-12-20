@@ -329,6 +329,17 @@ function previewCanvas(title?: string, id = 'preview-canvas'): CanvasDocument {
 const api = {
   gatewayCatalog: async () => GATEWAY_SNAPSHOT,
   gatewayRefresh: async () => GATEWAY_SNAPSHOT,
+  updateCheck: async () => {
+    const available = new URLSearchParams(window.location.search).get('update') === 'available'
+    return {
+      currentVersion: '1.35.0-suanli.4.2',
+      latestVersion: available ? '1.35.0-suanli.4.3' : '1.35.0-suanli.4.2',
+      updateAvailable: available,
+      releaseUrl: 'https://github.com/reputationly/dsh-imagegen-video/commits/dist',
+      ...available ? { sourceCommit: '42d2e1f349403a6932e268ea46acac89eba20a6d' } : {},
+      checkedAt: Date.now(),
+    }
+  },
   enhancePrompt: async (prompt: string) => `${prompt}，光线柔和，构图平衡，细节丰富`,
   polishPrompt: async (prompt: string) => prompt,
   attachConversationImage: async () => {},

@@ -1,10 +1,10 @@
 最终全量验收 · 自动化测试摘要
-验收时间：2026-12-20 00:19 Asia/Singapore（补充 U11 后复核）
+验收时间：2026-12-20 00:19 Asia/Singapore（补充 U11 / U12 后复核）
 
 command: pnpm test
 exit code: 0
 chained commands: 82
-PASS lines: 945
+PASS lines: 946
 FAIL lines: 0
 
 command: pnpm run typecheck
@@ -12,7 +12,7 @@ exit code: 0
 
 client build / host build: passed (included in pnpm test)
 studio:preview build: passed
-headless Chrome screenshots: 10
+headless Chrome screenshots: 13
 
 last checks:
 PASS  U7 exact design expands a brief into editable layout JSON and submits Design 2
@@ -20,6 +20,11 @@ PASS  U8 image layers takes one reference, a layer count and renders the labelle
 PASS  U9 video super-resolution stages a local clip and submits RelayVSR in upscale mode
 PASS  U10 the grouped primary nav returns to the last image playbook and keeps its secondary tabs
 PASS  U11 an image-history row drags into 参考图片 and respects the selected model cap
+
+Added with U12:
+PASS  U12 an available dist build shows a persistent upgrade reminder with host-upgrade instructions
+verify-update-reminder: present (requirements + check route + header reminder + auto polling)
+update-reminder smoke: ok
 
 Music additions included in this run:
 PASS  M3b ace-music-flash submits its caption/lyrics contract and reads a WAV result length

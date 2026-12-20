@@ -5,6 +5,12 @@ Attribution for third-party code is in [NOTICE](./NOTICE).
 
 ## Releases
 
+### Unreleased — 升级提醒恢复并列入硬性要求
+
+- 恢复创作头部的版本更新提醒：工作台打开、重新可见与每 30 分钟检查当前 fork 的 `dist` 发布清单 `RELEASES.txt`，有新版本时显示 `发现新版 vX`，点开可看当前 / 最新版本、随小助手更新并重启的说明，以及更新记录链接。
+- 不恢复旧的 `q253595422` GitHub Release 自更新：本 fork 通过 `dist` 分支 tgz 发行，由 Suanli release 自动推宿主的升级 PR；自更新改为只提醒宿主升级。
+- 产品要求新增 `docs/requirements.md`，明确「升级提醒必须保留，不准以后删除」；`scripts/verify-update-reminder.mjs` 进 `pnpm test`，删掉检查接口或头部提醒会直接失败。
+
 ### Unreleased — 对话生成全部交给宿主
 
 - 删除插件的对话视频工具（`generate_video`、`generate_video_from_image`、`get_video_generation_task`、`cancel_video_generation_task`）和模型清单工具 `list_media_models`。对话里生视频、生音乐改由小助手宿主的 `generate_video`、`generate_music` 负责，参数按 Hilo 目录弹问题卡。画布工具和 `/edit_image` 保留。

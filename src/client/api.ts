@@ -3,7 +3,7 @@
  * data access path the panel uses — plain fetch, same origin.
  */
 
-import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LISTING_COPY_API, ECOMMERCE_LINK_API, PROMPT_ENHANCE_API, SIGNALS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, VIDEO_API, MUSIC_API, VOICE_API, type CanvasAssetRef, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasProposal, type CanvasSummary, type CodeRenderResponse, type CodeTarget, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type ListingCopyRequest, type ListingCopyResult, type EcommerceLinkResult, type GenerationTask, type GenerationTaskSummary, type HistoryEntry, type HistoryEntryInput, type PptRunRequest, type PptRuntimeStatus, type SignalReportSummary, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoDirectorPlan, type VideoGenerateRequest, type VideoGenerateResult, type VideoHistoryEntry, type VideoTask, type VideoTaskSummary, type MusicGenerateRequest, type MusicHistoryEntry, type MusicTask, type MusicTaskSummary, type SpeechGenerateRequest, type SpeechHistoryEntry, type SpeechModelInfo, type SpeechTask, type SpeechTaskSummary, type VoiceDramaProject, type VoiceRecord, type MusicVideoTarget, type StageFrameUpload, type StageEncodeResult } from '../protocol.ts'
+import { GATEWAY_API, type GatewayCatalogSnapshot, MODEL_API, CANVAS_API, CANVAS_SKILL_API, CODE_RENDER_API, CONVERSATION_IMAGE_API, DATA_FOLDER_API, DIAGNOSTICS_API, GALLERY_API, GENERATE_API, HISTORY_API, LISTING_COPY_API, ECOMMERCE_LINK_API, PROMPT_ENHANCE_API, SIGNALS_API, TASK_API, TEMPLATE_FAVORITES_API, TEMPLATES_API, VIDEO_API, MUSIC_API, VOICE_API, UPDATE_API, type CanvasAssetRef, type UpdateInfo, type CanvasDocument, type CanvasFilePreview, type CanvasLayerPlan, type CanvasSkillCatalog, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type CanvasSkillRunRequest, type CanvasSkillTask, type CanvasProposal, type CanvasSummary, type CodeRenderResponse, type CodeTarget, type DiagnosticEntry, type GenerateRequest, type GenerateResult, type ListingCopyRequest, type ListingCopyResult, type EcommerceLinkResult, type GenerationTask, type GenerationTaskSummary, type HistoryEntry, type HistoryEntryInput, type PptRunRequest, type PptRuntimeStatus, type SignalReportSummary, type TemplateCase, type TemplateFavorite, type TemplateListResult, type TemplateRefreshResult, type TemplateSample, type VideoDirectorPlan, type VideoGenerateRequest, type VideoGenerateResult, type VideoHistoryEntry, type VideoTask, type VideoTaskSummary, type MusicGenerateRequest, type MusicHistoryEntry, type MusicTask, type MusicTaskSummary, type SpeechGenerateRequest, type SpeechHistoryEntry, type SpeechModelInfo, type SpeechTask, type SpeechTaskSummary, type VoiceDramaProject, type VoiceRecord, type MusicVideoTarget, type StageFrameUpload, type StageEncodeResult } from '../protocol.ts'
 // The bundle contract lives in its own module rather than in `protocol.ts`,
 // because the host is the one that builds and parses bundles and only the
 // client's two thin wrappers need the constants. Importing it directly keeps
@@ -98,6 +98,16 @@ export class ImageGenApi {
   async gatewayRefresh(): Promise<GatewayCatalogSnapshot> {
     const response = await fetch(GATEWAY_API.refresh, { method: 'POST' })
     return (await readEnvelope<{ ok: true; snapshot: GatewayCatalogSnapshot }>(response)).snapshot
+  }
+
+  /**
+   * 检查当前创作插件是否有新版本（只提醒，不替代小助手的升级流程）。
+   * 查询失败会抛出带后端 code 的 ImageGenApiError，由调用方决定是静默重试
+   * 还是显示“暂时无法检查更新”。
+   */
+  async updateCheck(): Promise<UpdateInfo> {
+    const response = await fetch(UPDATE_API.check, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; update: UpdateInfo }>(response)).update
   }
 
   /** Forward one generate request to the host proxy. */
