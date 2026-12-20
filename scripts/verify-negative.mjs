@@ -556,8 +556,8 @@ const CASES = [
     name: 'a plugin drop stops the event before the host drag overlay can reset',
     runner: 'smoke',
     file: 'src/client/ReferenceImages.tsx',
-    from: 'onDrop={event => { event.preventDefault(); props.onAdd',
-    to: 'onDrop={event => { event.preventDefault(); event.stopPropagation(); props.onAdd',
+    from: '      onDrop={event => {\n        event.preventDefault()\n        setDragOver(false)',
+    to: '      onDrop={event => {\n        event.preventDefault()\n        event.stopPropagation()\n        setDragOver(false)',
     expect: /must not stop propagation/,
   },
   // ------------------------------------------------ the poster recipe guard
