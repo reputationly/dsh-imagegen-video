@@ -86,27 +86,6 @@ export const TASK_API = {
 } as const
 
 /**
- * 升级提醒：读 fork 的 dist 发布清单。这里只提供检查，不在插件内替换
- * 宿主安装包——创作随小助手一起升级，用户需要看到的是“有新版”与怎么升级。
- */
-export const UPDATE_API = {
-  check: '/api/dsh-imagegen/update/check',
-} as const
-
-/** 一次版本检查的结果，供面板头部的升级提醒展示。 */
-export interface UpdateInfo {
-  currentVersion: string
-  latestVersion: string
-  updateAvailable: boolean
-  /** 最新构建对应的代码提交或 dist 发布记录。 */
-  releaseUrl: string
-  /** 最新构建的源提交，可用来查看这一版改了什么。 */
-  sourceCommit?: string
-  /** 检查时间（毫秒时间戳）。 */
-  checkedAt: number
-}
-
-/**
  * 网关目录状态。
  *
  * `not-configured` 只在插件视角出现：宿主没有挂载目录服务时（Web / headless 构建）。

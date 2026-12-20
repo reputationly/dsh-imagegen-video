@@ -5,11 +5,10 @@ Attribution for third-party code is in [NOTICE](./NOTICE).
 
 ## Releases
 
-### Unreleased — 升级提醒恢复并列入硬性要求
+### Unreleased — 升级提醒归主体程序统一
 
-- 恢复创作头部的版本更新提醒：工作台打开、重新可见与每 30 分钟检查当前 fork 的 `dist` 发布清单 `RELEASES.txt`，有新版本时显示 `发现新版 vX`，点开可看当前 / 最新版本、随小助手更新并重启的说明，以及更新记录链接。
-- 不恢复旧的 `q253595422` GitHub Release 自更新：本 fork 通过 `dist` 分支 tgz 发行，由 Suanli release 自动推宿主的升级 PR；自更新改为只提醒宿主升级。
-- 产品要求新增 `docs/requirements.md`，明确「升级提醒必须保留，不准以后删除」；`scripts/verify-update-reminder.mjs` 进 `pnpm test`，删掉检查接口或头部提醒会直接失败。
+- 撤回 1.35.0-suanli.4.3 里新增的插件级升级提醒和独立的 `RELEASES.txt` 查询：创作插件跟随 DeepSeek Harness 一起安装和升级，宿主已有的 `DesktopUpdateIndicator` / `DesktopUpdateBadge` 会在可用更新、下载、安装和错误阶段显示提醒并打开原生更新弹窗。
+- 新增 [docs/requirements.md](./docs/requirements.md)：明确升级提醒必须保留、归主体程序统一提供，禁止插件内另建独立版本徽章 / 更新接口；`scripts/verify-update-ownership.mjs` 作为永久守卫进 `pnpm test`。
 
 ### Unreleased — 对话生成全部交给宿主
 

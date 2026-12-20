@@ -85,8 +85,6 @@ const dom = new JSDOM(
 )
 const jsdomWindow = dom.window
 const jsdomDocument = dom.window.document
-// jsdom defaults to `prerender`; visibilitychange checks are exercised as in a real tab.
-Object.defineProperty(jsdomDocument, 'visibilityState', { configurable: true, get: () => 'visible' })
 
 // jsdom ships no layout or observer machinery; the canvas measures itself, and
 // react-flow reads both of these while placing nodes.
@@ -294,12 +292,9 @@ const configState = {
 
 const json = value => ({ ok: true, status: 200, json: async () => value, blob: async () => new jsdomWindow.Blob([]) })
 
-let updateCheckResponse = { ok: true, update: { currentVersion: '1.35.0-suanli.4', latestVersion: '1.35.0-suanli.4', updateAvailable: false, releaseUrl: 'https://github.com/reputationly/dsh-imagegen-video/commits/dist', checkedAt: 1 } }
-
 const fetchStub = async (input, init) => {
   const path = String(input)
   requestPaths.push(path)
-  if (path.endsWith('/update/check')) return json(updateCheckResponse)
   if (path.endsWith('/gateway/catalog')) return json({ ok: true, snapshot: gatewaySnapshot })
   if (path.endsWith('/gateway/refresh')) return json({ ok: true, snapshot: gatewaySnapshot })
   if (path.endsWith('/settings/describe')) {
@@ -1881,43 +1876,6 @@ await check('U11 an image-history row drags into 参考图片 and respects the s
   assert.ok(useReference !== null, 'the history row also offers a click fallback')
   useReference.dispatchEvent(click())
   assert.ok(await waitUntil(() => references().length === clickedBefore + 1, 2500), 'the click fallback adds the same history image')
-})
-
-await check('U12 an available dist build shows a persistent upgrade reminder with host-upgrade instructions', async () => {
-  assert.equal(view.querySelector('[data-update-available]'), null, 'no reminder is shown while the current build is up to date')
-  updateCheckResponse = {
-    ok: true,
-    update: {
-      currentVersion: '1.35.0-suanli.4', latestVersion: '1.35.0-suanli.4.99', updateAvailable: true,
-      releaseUrl: 'https://github.com/reputationly/dsh-imagegen-video/commit/1234567', sourceCommit: '1234567', checkedAt: 123,
-    },
-  }
-  jsdomDocument.dispatchEvent(new jsdomWindow.Event('visibilitychange'))
-  await waitForSelector(view, '[data-update-available]')
-  const badge = view.querySelector('[data-update-available]')
-  assert.ok((badge.textContent ?? '').includes('4.99'), 'the reminder names the newer version')
-  assert.equal(view.querySelectorAll('[data-update-available]').length, 1, 'the studio shows one upgrade reminder')
-  badge.dispatchEvent(click())
-  await tick(80)
-  const dialog = view.querySelector('[role="dialog"][aria-label="发现新版本"]')
-  assert.ok(dialog !== null, 'clicking the reminder opens the update details')
-  const text = dialog.textContent ?? ''
-  assert.ok(text.includes('4.99') && text.includes('1.35.0-suanli.4'), 'the details state both latest and current versions')
-  assert.ok(text.includes('随小助手一起更新'), 'the details explain that the host update carries the plugin')
-  assert.equal(
-    dialog.querySelector('a')?.getAttribute('href'),
-    'https://github.com/reputationly/dsh-imagegen-video/commit/1234567',
-    'the details link to the release source',
-  )
-  const close = dialog.querySelector('button[aria-label="关闭"]')
-  assert.ok(close !== null)
-  close.dispatchEvent(click())
-  await tick(60)
-  assert.equal(view.querySelector('[role="dialog"][aria-label="发现新版本"]'), null, 'the details can be dismissed while the badge remains')
-
-  updateCheckResponse = { ok: true, update: { currentVersion: '1.35.0-suanli.4.99', latestVersion: '1.35.0-suanli.4.99', updateAvailable: false, releaseUrl: 'https://github.com/reputationly/dsh-imagegen-video/commits/dist', checkedAt: 124 } }
-  jsdomDocument.dispatchEvent(new jsdomWindow.Event('visibilitychange'))
-  assert.ok(await waitUntil(() => view.querySelector('[data-update-available]') === null, 1500), 'a later check clears the reminder after the new build is installed')
 })
 
 /* ---------------------------------------------------------------- teardown */

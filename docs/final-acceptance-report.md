@@ -1,6 +1,6 @@
 # 最终全量验收报告
 
-- 验收时间：2026-12-20 00:19（Asia/Singapore）；补充：08:20（历史图片拖拽 + U11）、08:45（ace-music-flash 快成曲档）、11:05（恢复升级提醒 + U12 + 永久守卫）
+- 验收时间：2026-12-20 00:19（Asia/Singapore）；补充：08:20（新增历史图片拖拽 + U11）、08:45（ace-music-flash 可用并接入快成曲档）
 - 版本：`@q253595422/dsh-imagegen-video@1.35.0-suanli.4`
 - 基线：`fdf97ce`，所有改动仍在工作区（未提交、未安装）
 - 结论：**全量自动化通过；实际构建的界面截图已完成；本轮发现并修复了 1 个界面裁切问题。**
@@ -9,11 +9,11 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `pnpm test` | 退出码 0；82 条串联检查命令；日志中 946 条 PASS、0 条 FAIL |
+| `pnpm test` | 退出码 0；82 条串联检查命令；日志中 945 条 PASS、0 条 FAIL |
 | `pnpm run typecheck` | 退出码 0 |
 | `pnpm run build` | 通过（包含在全量测试内；客户端与主包构建完成） |
 | `pnpm studio:preview` | 通过；用于实拍的真实面板构建成功 |
-| 无头 Chrome 实拍 | 13 张界面截图全部生成（1500×1000）；另汇总 1 张真实 MaaS 产物拼图 |
+| 无头 Chrome 实拍 | 11 张界面截图全部生成（1500×1000）；另汇总 1 张真实 MaaS 产物拼图 |
 
 `pnpm test` 覆盖的内容包括：
 
@@ -43,14 +43,10 @@
 | 09 | [09-assets-library.png](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/images/acceptance/09-assets-library.png) | 素材库分类已包含 Design 2、Qwen Image Pro、Design Layer 2 等新模型；preview 中内容为空态 |
 | 10 | [10-video-upscale-with-history.png](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/images/acceptance/10-video-upscale-with-history.png) | 视频超分支持“从视频历史选择”，且带可用历史片段时能展开选择器 |
 | 12 | [12-history-image-drag-reference.png](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/images/acceptance/12-history-image-drag-reference.png) | 图生图：从历史记录拖图片到「参考图片」时，区域出现虚线高亮与拖拽提示 |
-| 13 | [13-upgrade-reminder.png](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/images/acceptance/13-upgrade-reminder.png) | 工作台头部恢复升级提醒：有新版时显示 `发现新版 v1.35.0-suanli.4.3` |
-| 14 | [14-upgrade-reminder-details.png](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/images/acceptance/14-upgrade-reminder-details.png) | 点击提醒后的详情：当前/最新版本、随小助手更新说明、查看更新记录 |
 
 补充功能：[历史图片拖入参考图片](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/history-image-reference-drag.md)。U11 验证了真实拖拽载荷、拖拽高亮、从历史地址拉取图片后变为常规参考图、按模型参考上限拦截超量拖放，以及「用作参考图」点击替代入口。
 
-补充功能：**ace-music-flash 现在可用并已接入音乐写歌的「快成曲」档位**（`tier: 'flash'`）。真实 MaaS 调用成功并通过构建后的 runtime 持久化 42.83s / 48kHz 立体声 WAV；详见 [ace-music-flash 接入与实测](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/ace-music-flash-evaluation.md)，可播放样例见 [ace-music-flash-runtime-sample.mp3](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/audio/ace-music-flash-runtime-sample.mp3)。音乐 smoke 新增 `M3b`（WAV 时长解析）与 `M11b`（真实 submit 路由接受 flash 档）；面板交互新增 `M8`（界面选择快成曲档并提交 `tier=flash`，不显示 engine 名）。
-
-补充功能：**升级提醒已恢复并列为硬性要求**。工作台打开 / 页面重新可见 / 每 30 分钟从当前 fork 的 dist `RELEASES.txt` 检查新版；发现更新时，头部显示可见提醒，点开有当前/最新版本、随小助手更新说明与更新记录链接。要求与实现见 [产品要求](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/requirements.md)；`verify-update-reminder` 守卫和 `smoke-update-reminder` 新增检查已进 `pnpm test`，UI 交互 U12 验证提醒、详情与更新后清除；完整套件 **946 PASS / 0 FAIL**。
+补充功能：**ace-music-flash 现在可用并已接入音乐写歌的「快成曲」档位**（`tier: 'flash'`）。真实 MaaS 调用成功并通过构建后的 runtime 持久化 42.83s / 48kHz 立体声 WAV；详见 [ace-music-flash 接入与实测](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/ace-music-flash-evaluation.md)，可播放样例见 [ace-music-flash-runtime-sample.mp3](/Users/reputationly/Desktop/code/agent/dsh-imagegen-video/docs/audio/ace-music-flash-runtime-sample.mp3)。音乐 smoke 新增 `M3b`（WAV 时长解析）与 `M11b`（真实 submit 路由接受 flash 档）；面板交互新增 `M8`（界面选择快成曲档并提交 `tier=flash`，不显示 engine 名）。完整套件 945 PASS / 0 FAIL。
 
 整体的素材库与画布交互方案仍以可点击原型呈现：
 
