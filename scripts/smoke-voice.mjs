@@ -240,7 +240,7 @@ await check('V8 queue cancellation and unknown outcomes are never silently resub
   assert.equal(restored.restored, 1)
   const orphan = afterRestart.get('orphaned-speech-task')
   assert.equal(orphan.status, 'unknown')
-  assert.match(orphan.error, /结果未知，可能已扣费/)
+  assert.match(orphan.error, /结果未知，请先查看历史/)
   assert.deepEqual(await host.readPendingSpeechTasks(), [])
 })
 
@@ -373,6 +373,163 @@ await check('V11 locking another candidate on the anchor line re-anchors the rol
   } finally {
     server.close()
     globalThis.fetch = originalFetch
+  }
+})
+
+await check('V12 voice UI copy no longer mentions prices or billing', async () => {
+  const panel = readFileSync(new URL('../src/client/VoicePanel.tsx', import.meta.url), 'utf8')
+  const locales = readFileSync(new URL('../src/client/locales.ts', import.meta.url), 'utf8')
+  assert.equal(panel.includes('formatPriceCny'), false)
+  assert.equal(/voice\.price\./.test(locales), false)
+  const voiceCopy = [...locales.matchAll(/'voice\.[^']+':\s*'([^']*)'/g)].map(match => match[1]).join('\n')
+  assert.equal(/¥|￥|价格|费用|免费|付费|扣费|计费|低价|\{price\}/.test(voiceCopy), false, 'user-facing voice copy never mentions money')
+})
+
+await check('V13 exporting a drama persists the final mixdown in speech history', async () => {
+  const created = await host.appendSpeechHistory(
+    { purpose: 'speak', model: 'tts3', text: '第一句。' },
+    [{ bytes: toneBytes, mime: 'audio/wav', candidate: 1, duration: 4, chunks: 1 }],
+  )
+  const entry = created[0]
+  assert(entry !== undefined)
+  const { createServer } = await import('node:http')
+  const routes = host.makeVoiceRoutes({})
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const route = routes.find(row => row.kind === 'exact' ? row.path === pathname : pathname.startsWith(`${row.path}/`))
+    if (route === undefined) { res.writeHead(404); res.end('{}'); return }
+    void route.handler(req, res).catch(error => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, message: String(error) }))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dsh-imagegen/voice/drama/export`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: '成品广播剧',
+        projectId: 'drama-final-project',
+        lines: [{ id: 'line-1', role: '甲', text: entry.text, takeId: `${entry.id}:1` }],
+      }),
+    })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type') ?? '', /application\/zip/)
+    assert.equal(typeof response.headers.get('x-voice-history-id'), 'string', 'the export returns the new history id')
+    assert.ok((await response.arrayBuffer()).byteLength > 0)
+
+    const finals = (await host.listSpeechHistory()).filter(row => row.purpose === 'drama-final')
+    assert.equal(finals.length, 1, 'the export writes exactly one drama-final record')
+    const final = finals[0]
+    assert.equal(final.title, '成品广播剧')
+    assert.equal(final.projectId, 'drama-final-project')
+    assert.deepEqual(final.roles, ['甲'])
+    assert.deepEqual(final.takeIds, [`${entry.id}:1`])
+    assert.equal(final.audios.length, 1)
+    assert.ok((final.audios[0].duration ?? 0) > 3.5, 'the saved mixdown carries its real duration')
+    const file = await host.readSpeechFile(final.audios[0].url.split('/').pop())
+    assert.ok(file !== undefined && statSync(file.path).size > 0, 'the saved mixdown points at a real file')
+  } finally {
+    server.close()
+  }
+})
+
+await check('V14 mixing a voice take with a music-history entry creates a new speech-bgm record', async () => {
+  const voice = (await host.appendSpeechHistory(
+    { purpose: 'speak', model: 'tts3', text: '配乐测试配音' },
+    [{ bytes: toneBytes, mime: 'audio/wav', candidate: 1, duration: 4, chunks: 1 }],
+  ))[0]
+  const music = (await host.appendMusicHistory(
+    { play: 'instrumental', prompt: '轻音乐' },
+    [{ bytes: toneBBytes, mime: 'audio/wav', duration: 4 }],
+    { title: '轻音乐' },
+  ))[0]
+  assert(voice !== undefined && music !== undefined)
+  const { createServer } = await import('node:http')
+  const routes = host.makeVoiceRoutes({})
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const route = routes.find(row => row.kind === 'exact' ? row.path === pathname : pathname.startsWith(`${row.path}/`))
+    if (route === undefined) { res.writeHead(404); res.end('{}'); return }
+    void route.handler(req, res).catch(error => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, message: String(error) }))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dsh-imagegen/voice/mix-music`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ takeId: `${voice.id}:1`, musicEntryId: music.id, musicVolume: 0.25 }),
+    })
+    const body = await response.json()
+    assert.equal(body.ok, true, JSON.stringify(body))
+    assert.equal(typeof body.entryId, 'string')
+    const final = (await host.listSpeechHistory()).find(row => row.id === body.entryId)
+    assert.ok(final !== undefined)
+    assert.equal(final.purpose, 'speech-bgm')
+    assert.equal(final.title, '配乐测试配音 · 配乐')
+    assert.equal(final.audios.length, 1)
+    assert.ok((final.audios[0].duration ?? 0) > 3.5, 'the mixed output keeps the voice duration')
+    const file = await host.readSpeechFile(final.audios[0].url.split('/').pop())
+    assert.ok(file !== undefined && statSync(file.path).size > 1000)
+    assert.notEqual(Buffer.compare(readFileSync(file.path), toneBytes), 0, 'the output is the mix, not the dry voice')
+  } finally {
+    server.close()
+  }
+})
+
+await check('V15 a canvas audio asset can be mixed into a video through the same local route', async () => {
+  const calls = { render: [] }
+  const mixer = {
+    available: () => true,
+    describe: () => 'fake',
+    probe: async () => ({
+      path: '/v/clip.mp4',
+      probe: { durationSeconds: 5, hasAudio: true, width: 640, height: 360, displayWidth: 640, displayHeight: 360, codecName: 'h264', formatName: 'mov,mp4,m4a,3gp,3g2,mj2' },
+    }),
+    probeAudioSeconds: async () => 4.2,
+    render: async input => {
+      calls.render.push(input)
+      assert.equal(readFileSync(input.musicPath).length, toneBytes.length, 'the asset was written to a real temp audio file')
+      return { bytes: Buffer.from([0, 0, 0, 24, 102, 116, 121, 112]), mime: 'video/mp4', duration: 5, hasAudio: true }
+    },
+  }
+  const canvas = {
+    readAsset: async id => id === 'audio-asset-1' ? { data: toneBytes, mime: 'audio/wav' } : undefined,
+  }
+  const routes = host.makeVoiceRoutes({ bgm: mixer, canvas })
+  const { createServer } = await import('node:http')
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const route = routes.find(row => row.kind === 'exact' ? row.path === pathname : pathname.startsWith(`${row.path}/`))
+    if (route === undefined) { res.writeHead(404); res.end('{}'); return }
+    void route.handler(req, res).catch(error => {
+      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, message: String(error) }))
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const before = (await host.listVideoHistory()).length
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dsh-imagegen/voice/mix-video`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        audioAssetId: 'audio-asset-1', mode: 'replace',
+        video: { url: '/api/dsh-imagegen/video/file/clip-0.mp4', mime: 'video/mp4', durationSeconds: 5, title: '镜头', canvasId: 'canvas-1' },
+      }),
+    })
+    const body = await response.json()
+    assert.equal(body.ok, true, JSON.stringify(body))
+    assert.equal(calls.render.length, 1)
+    assert.equal(calls.render[0].plan.mixed, false, 'replace mode drops the source audio')
+    assert.equal(body.video.mime, 'video/mp4')
+    assert.equal((await host.listVideoHistory()).length, before + 1, 'the mixed clip is a new video-history entry')
+  } finally {
+    server.close()
   }
 })
 

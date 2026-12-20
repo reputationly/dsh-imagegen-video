@@ -4,7 +4,7 @@
   height: 100%;
 }
 
-:global([data-workspace='music']) > :not([data-music-workspace]) {
+:global([data-workspace='music']) > :not([data-music-workspace]):not([data-dsh-imagegen-history]) {
   display: none !important;
 }
 
@@ -189,6 +189,7 @@ input[type='range'] { width: 100%; accent-color: var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-interactive-bg-hover);
   box-shadow: inset 0 0 0 0.5px var(--dsw-alias-brand-primary);
 }
+.tierCardFlash { grid-column: 1 / -1; }
 .tierName { display: flex; justify-content: space-between; font-size: 13px; font-weight: 750; }
 .tierHint { margin-top: 5px; font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); }
 
@@ -912,7 +913,7 @@ button.lyricLine {
   height: 100%;
 }
 
-:global([data-workspace='voice']) > :not([data-voice-workspace]) {
+:global([data-workspace='voice']) > :not([data-voice-workspace]):not([data-dsh-imagegen-history]) {
   display: none !important;
 }
 

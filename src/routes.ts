@@ -16,7 +16,7 @@ import path from 'node:path'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { ImageAttachmentRef, ImageMediaType, SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { SettingsConflictError, type SettingsDescriptor } from '@deepseek-ai/dsh-settings'
-import { enhancePrompt, polishPrompt, type HostChatClient } from './prompt-enhancer.ts'
+import { enhanceDesignLayout, enhancePrompt, polishPrompt, type HostChatClient } from './prompt-enhancer.ts'
 import { generateListingCopy } from './listing-copy.ts'
 import { analyzeLayers, MAX_LAYER_IMAGE_BYTES } from './layer-analyzer.ts'
 import { ImageGenerationRuntime, type ChannelsView } from './generation-runtime.ts'
@@ -620,9 +620,11 @@ function parseGenerateRequest(body: Record<string, unknown>): GenerateRequest | 
     ...typeof body.comparisonId === 'string' && body.comparisonId !== '' ? { comparisonId: body.comparisonId } : {},
     ...comparisonModels.length > 1 ? { comparisonModels } : {},
     ...canvas === undefined ? {} : { canvas },
-    ...(body.workflow === 'ecommerce' || body.workflow === 'replica'
+    ...(body.workflow === 'ecommerce' || body.workflow === 'replica' || body.workflow === 'design' || body.workflow === 'layers'
       ? { workflow: body.workflow }
       : {}),
+    ...typeof body.layers === 'number' && Number.isInteger(body.layers) ? { layers: body.layers } : {},
+    ...typeof body.promptExtend === 'boolean' ? { promptExtend: body.promptExtend } : {},
     ...typeof body.projectId === 'string' && body.projectId !== '' ? { projectId: body.projectId } : {},
     ...typeof body.projectName === 'string' && body.projectName !== '' ? { projectName: body.projectName } : {},
     ...typeof body.slotKey === 'string' && body.slotKey !== '' ? { slotKey: body.slotKey } : {},
@@ -670,7 +672,7 @@ function parseVideoRequest(
 ): VideoGenerateRequest | undefined {
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
   if (prompt === '') return undefined
-  const mode = body.mode === 'image' || body.mode === 'keyframe' || body.mode === 'reference' ? body.mode : 'text'
+  const mode = body.mode === 'image' || body.mode === 'keyframe' || body.mode === 'reference' || body.mode === 'upscale' ? body.mode : 'text'
   const model = typeof body.model === 'string' ? body.model.trim() : ''
   const seconds = typeof body.seconds === 'number' ? body.seconds : Number(body.seconds ?? 5)
   const resolution = parseVideoResolution(body.resolution)
@@ -700,6 +702,7 @@ function parseVideoRequest(
     ...images.length > 0 ? { images } : {},
     ...typeof body.firstFrame === 'string' && body.firstFrame !== '' ? { firstFrame: body.firstFrame } : {},
     ...typeof body.lastFrame === 'string' && body.lastFrame !== '' ? { lastFrame: body.lastFrame } : {},
+    ...typeof body.sourceVideo === 'string' && body.sourceVideo !== '' ? { sourceVideo: body.sourceVideo } : {},
     ...typeof body.refName === 'string' && body.refName !== '' ? { refName: body.refName } : {},
     ...typeof body.channelId === 'string' && body.channelId !== '' ? { channelId: body.channelId } : {},
     ...channel === undefined ? {} : { channel: channel.name },
@@ -798,6 +801,7 @@ function parseHistoryEntryInput(body: Record<string, unknown>): HistoryEntryInpu
       b64: image.b64,
       mime: image.mime,
       ...typeof image.revisedPrompt === 'string' ? { revisedPrompt: image.revisedPrompt } : {},
+      ...typeof image.label === 'string' && image.label !== '' ? { label: image.label } : {},
     })
   }
   const comparisonModels = Array.isArray(entry.comparisonModels)
@@ -824,9 +828,11 @@ function parseHistoryEntryInput(body: Record<string, unknown>): HistoryEntryInpu
     ...typeof entry.comparisonId === 'string' ? { comparisonId: entry.comparisonId } : {},
     ...comparisonModels.length > 1 ? { comparisonModels } : {},
     ...canvas === undefined ? {} : { canvas },
-    ...(entry.workflow === 'ecommerce' || entry.workflow === 'replica'
+    ...(entry.workflow === 'ecommerce' || entry.workflow === 'replica' || entry.workflow === 'design' || entry.workflow === 'layers'
       ? { workflow: entry.workflow }
       : {}),
+    ...typeof entry.layers === 'number' && Number.isInteger(entry.layers) ? { layers: entry.layers } : {},
+    ...typeof entry.promptExtend === 'boolean' ? { promptExtend: entry.promptExtend } : {},
     ...typeof entry.projectId === 'string' ? { projectId: entry.projectId } : {},
     ...typeof entry.projectName === 'string' ? { projectName: entry.projectName } : {},
     ...typeof entry.slotKey === 'string' ? { slotKey: entry.slotKey } : {},
@@ -1198,7 +1204,7 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
     // must be listed here: without it a score request would be submitted as a
     // song — charged, rendered, and wrong.
     const play = body.play === 'instrumental' || body.play === 'cover' || body.play === 'score' || body.play === 'video-bgm' ? body.play : 'song'
-    const tier = body.tier === 'master' ? 'master' : 'standard'
+    const tier = body.tier === 'master' ? 'master' : body.tier === 'flash' ? 'flash' : 'standard'
     const numberField = (value: unknown): number | undefined => {
       if (typeof value === 'number' && Number.isFinite(value)) return value
       if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value)
@@ -1416,8 +1422,13 @@ export function makeRoutes(deps: ImageGenRoutesDeps): WebRoute[] {
           return
         }
         try {
-          const polished = body?.mode === 'polish'
-          writeJson(res, 200, { ok: true, prompt: polished ? await polishPrompt(hostChat, prompt) : await enhancePrompt(hostChat, prompt) })
+          if (body?.mode === 'design') {
+            const aspectRatio = typeof body.aspectRatio === 'string' ? body.aspectRatio : undefined
+            writeJson(res, 200, { ok: true, prompt: await enhanceDesignLayout(hostChat, prompt, aspectRatio === undefined ? {} : { aspectRatio }) })
+          } else {
+            const polished = body?.mode === 'polish'
+            writeJson(res, 200, { ok: true, prompt: polished ? await polishPrompt(hostChat, prompt) : await enhancePrompt(hostChat, prompt) })
+          }
         } catch (error) {
           writeJson(res, 200, { ok: false, code: 'prompt-enhance-failed', message: messageOf(error) })
         }

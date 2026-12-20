@@ -158,6 +158,14 @@ const galleryState = {
 /** Every gallery mutation the panel issued, in order. */
 const galleryMutations = []
 
+/** One image-history row for the drag-to-reference test. */
+const historyImageSource = {
+  id: 'history-drag-source', createdAt: 4000, mode: 'text', model: 'gpt-image-2',
+  prompt: '历史里的白瓷杯', size: '1:1', quality: 'high', detail: 'high', n: 1,
+  images: [{ url: '/api/dsh-imagegen/history/image/history-drag.png', mime: 'image/png' }],
+}
+const historyEntries = [historyImageSource]
+
 /** The music history the panel reads, and everything it asked the host to do. */
 const musicState = {
   /** One scored entry (has a target clip) and one plain song (has a score). */
@@ -195,6 +203,37 @@ const musicState = {
   /** URL the host reports for the next mixed clip (a check may point it elsewhere). */
   mixVideoUrl: '/api/dsh-imagegen/video/file/clip-scored-0.mp4',
 }
+
+/** Speech entries in the shared history; the voice panel reads the same rows. */
+const speechState = {
+  entries: [
+    {
+      id: 'voice-one', createdAt: 30, title: '晚风旁白', purpose: 'speak', model: 'tts3',
+      text: '今晚的风很轻。', voiceId: 'voice-1', chunkCount: 1, candidates: 2,
+      audios: [
+        { url: '/api/dsh-imagegen/voice/file/voice-one-1.wav', mime: 'audio/wav', bytes: 2048, candidate: 1, duration: 2.4, chunks: 1 },
+        { url: '/api/dsh-imagegen/voice/file/voice-one-2.wav', mime: 'audio/wav', bytes: 2048, candidate: 2, duration: 2.6, chunks: 1 },
+      ],
+    },
+    {
+      id: 'voice-two', createdAt: 15, title: '清晨播报', purpose: 'drama-final', model: 'tts3',
+      text: '早上好。', roles: ['甲', '乙'], takeIds: ['voice-one:1'], chunkCount: 1, candidates: 1,
+      audios: [{ url: '/api/dsh-imagegen/voice/file/voice-two-1.wav', mime: 'audio/wav', bytes: 2048, candidate: 1, duration: 3.1, chunks: 1 }],
+    },
+  ],
+  removeCalls: 0,
+  imports: [],
+  mixes: [],
+}
+
+const voiceMixVideoCalls = []
+
+/** Exact/layers studio submissions and the host tasks they create. */
+const imageStudioSubmits = []
+const imageStudioTasks = []
+const designEnhanceCalls = []
+let imageStudioTaskSeq = 0
+const videoStudioSubmits = []
 
 /** One finished clip in the unified history: opening it must NOT leave the
  *  inspiration wall painted over the player. */
@@ -236,7 +275,12 @@ const gatewaySnapshot = {
   status: 'ready',
   version: 'smoke-v1',
   fetchedAt: 0,
-  image: [{ model: 'gpt-image-2', label: 'gpt-image-2', isDefault: true }],
+  image: [
+    { model: 'gpt-image-2', label: 'gpt-image-2', isDefault: true },
+    { model: 'design2', label: 'Design 2', isDefault: false },
+    { model: 'qwen-image-pro', label: 'Qwen Image Pro', isDefault: false },
+    { model: 'design-layer-2', label: 'Design Layer 2 · 图片分层', isDefault: false },
+  ],
   video: [{ model: 'agnes-video-2.5-flash', label: 'agnes-video-2.5-flash', isDefault: true }],
 }
 const configState = {
@@ -272,6 +316,50 @@ const fetchStub = async (input, init) => {
   if (path.endsWith('/video/history/list')) return json({ ok: true, entries: videoHistoryEntries })
   if (path.endsWith('/music/tasks/list')) return json({ ok: true, tasks: musicTasks })
   if (path.endsWith('/music/history/list')) return json({ ok: true, entries: musicState.entries })
+  if (path.endsWith('/voice/history/list')) return json({ ok: true, entries: speechState.entries.slice() })
+  if (path.endsWith('/voice/history/remove')) {
+    const body = JSON.parse(init.body)
+    speechState.removeCalls += 1
+    speechState.entries = speechState.entries.filter(entry => entry.id !== body.id)
+    return json({ ok: true, entries: speechState.entries })
+  }
+  if (path.endsWith('/voice/history/clear')) {
+    speechState.entries = []
+    return json({ ok: true, entries: speechState.entries })
+  }
+  if (path.endsWith('/voice/tasks/list')) return json({ ok: true, tasks: [] })
+  if (path.endsWith('/voice/voices/list')) return json({ ok: true, voices: [] })
+  if (path.endsWith('/voice/projects/list')) return json({ ok: true, projects: [] })
+  if (path.endsWith('/voice/models')) return json({ ok: true, models: [] })
+  if (path.endsWith('/voice/canvas-import')) {
+    const body = JSON.parse(init.body)
+    speechState.imports.push(body)
+    return json({
+      ok: true,
+      asset: {
+        assetId: 'voice-audio-1', url: '/api/dsh-imagegen/canvas/asset/voice-audio-1', mime: 'audio/wav', bytes: 2048,
+        width: 0, height: 0, kind: 'file', name: '配音-voice-one-1.wav', origin: 'generated', originId: 'voice-one',
+      },
+    })
+  }
+  if (path.endsWith('/voice/mix-music')) {
+    const body = JSON.parse(init.body)
+    speechState.mixes.push(body)
+    const entry = {
+      id: 'voice-bgm-test', createdAt: 60, title: '晚风旁白 · 配乐', purpose: 'speech-bgm', model: 'tts3',
+      text: '今晚的风很轻。', voiceId: 'voice-1', chunkCount: 1, candidates: 1,
+      audios: [{ url: '/api/dsh-imagegen/voice/file/voice-bgm-test-1.wav', mime: 'audio/wav', bytes: 2048, candidate: 1, duration: 2.4, chunks: 1 }],
+    }
+    speechState.entries.unshift(entry)
+    return json({ ok: true, entryId: entry.id, entry })
+  }
+  if (path.endsWith('/voice/mix-video')) {
+    voiceMixVideoCalls.push(JSON.parse(init.body))
+    return json({ ok: true, entryId: 'voice-mix-video-1', video: { url: '/api/dsh-imagegen/video/file/mix-result-0.mp4', mime: 'video/mp4', duration: 5 } })
+  }
+  if (path.includes('/voice/file/')) {
+    return { ok: true, status: 200, blob: async () => new jsdomWindow.Blob([new Uint8Array(1024)], { type: 'audio/wav' }) }
+  }
   if (path.endsWith('/music/tasks/submit')) {
     const body = JSON.parse(init.body)
     musicState.submits.push(body)
@@ -299,7 +387,7 @@ const fetchStub = async (input, init) => {
   if (path.includes('/music/file/')) {
     return { ok: true, status: 200, blob: async () => new jsdomWindow.Blob([new Uint8Array(2048)], { type: 'audio/mpeg' }) }
   }
-  if (path.endsWith('/history/list')) return json({ ok: true, entries: [] })
+  if (path.endsWith('/history/list')) return json({ ok: true, entries: historyEntries })
   if (path.endsWith('/diagnostics/list')) return json({ ok: true, entries: [] })
   if (path.endsWith('/signals/report')) return json({ ok: true, report: { windowDays: 90, totals: {} } })
   if (path.endsWith('/signals/list')) return json({ ok: true, months: [], entries: [] })
@@ -329,10 +417,67 @@ const fetchStub = async (input, init) => {
   if (path.includes('/video/file/') || path.includes('/gallery/video-file/')) {
     return { ok: true, status: 200, blob: async () => new jsdomWindow.Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: 'video/mp4' }) }
   }
+  if (path.includes('/api/dsh-imagegen/history/image/')) {
+    return { ok: true, status: 200, blob: async () => new jsdomWindow.Blob([new Uint8Array(pngBytes)], { type: 'image/png' }) }
+  }
+  if (path.endsWith('/dsh-imagegen/tasks/submit')) {
+    const body = JSON.parse(init.body)
+    if (body.workflow === 'design' || body.workflow === 'layers') {
+      imageStudioSubmits.push(body)
+      const id = `image-studio-task-${++imageStudioTaskSeq}`
+      const still = { b64: pngBytes.toString('base64'), mime: 'image/png' }
+      const images = body.workflow === 'layers'
+        ? [
+            { ...still, label: '合成图' },
+            ...Array.from({ length: Number(body.layers) || 4 }, (_, index) => ({ ...still, label: `图层 ${index + 1}` })),
+          ]
+        : [still]
+      imageStudioTasks.push({ id, status: 'completed', createdAt: 1, request: body, result: { images } })
+      return json({ ok: true, task: { id, status: 'queued', createdAt: 1, request: body } })
+    }
+  }
+  if (path.endsWith('/dsh-imagegen/tasks/list')) {
+    return json({
+      ok: true,
+      tasks: imageStudioTasks.filter(task => !task.served).map(({ result, ...task }) => ({ ...task, resultAvailable: result !== undefined })),
+    })
+  }
+  if (path.endsWith('/dsh-imagegen/tasks/get')) {
+    const id = JSON.parse(init.body).id
+    const task = imageStudioTasks.find(item => item.id === id)
+    if (task !== undefined) {
+      task.served = true
+      return json({ ok: true, task })
+    }
+  }
+  if (path.endsWith('/video/tasks/submit')) {
+    const body = JSON.parse(init.body)
+    videoStudioSubmits.push(body)
+    return json({
+      ok: true,
+      task: { id: `video-studio-task-${videoStudioSubmits.length}`, status: 'queued', createdAt: 1, request: body },
+    })
+  }
   if (path.endsWith('/generate')) {
     return json({ ok: true, images: [{ mime: 'image/png', b64: pngBytes.toString('base64') }] })
   }
   if (path.endsWith('/prompt-enhance')) {
+    const body = JSON.parse(init.body)
+    if (body.mode === 'design') {
+      designEnhanceCalls.push(body)
+      return json({
+        ok: true,
+        prompt: JSON.stringify({
+          canvas_settings: { aspect_ratio: body.aspectRatio || '1:1', ambient_lighting: 'soft studio light', image_style: 'modern editorial poster' },
+          layers: [{
+            description: 'Centered headline reading "精确生图" on a warm cream background.',
+            coordinates: 'cx: 0.500, cy: 0.500, w: 0.700, h: 0.200',
+            hierarchy_and_relation: 'topmost text block over the full-bleed background',
+            color_specs: ['#F5EAD7', '#111111'],
+          }],
+        }, null, 2),
+      })
+    }
     return json({ ok: true, prompt: JSON.stringify({ title: '促销标题', body: '促销正文', tags: ['好物'] }) })
   }
   // Anything else: an empty, valid envelope. Listed explicitly so an unexpected
@@ -359,7 +504,9 @@ const sandbox = {
   getComputedStyle: jsdomWindow.getComputedStyle?.bind(jsdomWindow),
   CustomEvent: jsdomWindow.CustomEvent,
   HTMLElement: jsdomWindow.HTMLElement,
+  File: jsdomWindow.File,
   FileReader: jsdomWindow.FileReader,
+  Blob: jsdomWindow.Blob,
   atob,
   btoa,
   Image: class SmokeImage {
@@ -536,10 +683,23 @@ const canvasWorkspace = () => {
   return workspace
 }
 
-/** Click the top-nav entry whose label contains `text`. The tabs re-render on
- *  every workspace switch, so the button is always looked up fresh. */
+/** Click a visible top-nav or 生图-playbook tab containing `text`. The grouped
+ *  IA hides the image playbook row outside the 生图 shelf, so a test that asks
+ *  for one of those workspaces first enters 生图 without changing the visible
+ *  labels asserted elsewhere. */
 const openWorkspace = async (text) => {
-  const button = [...view.querySelectorAll('[role="tablist"] button')].find(entry => (entry.textContent ?? '').includes(text))
+  const find = () => [...view.querySelectorAll('[role="tablist"] button')]
+    .find(entry => (entry.textContent ?? '').includes(text))
+  let button = find()
+  if (button === undefined) {
+    const primaryImage = [...view.querySelectorAll('[role="tablist"] button')]
+      .find(entry => (entry.textContent ?? '').trim() === '生图')
+    if (primaryImage !== undefined) {
+      primaryImage.dispatchEvent(new jsdomWindow.MouseEvent('click', { bubbles: true, cancelable: true }))
+      await tick(120)
+      button = find()
+    }
+  }
   assert.ok(button !== undefined, `the top nav offers 「${text}」`)
   button.dispatchEvent(new jsdomWindow.MouseEvent('click', { bubbles: true, cancelable: true }))
   await tick(120)
@@ -753,9 +913,7 @@ await check('P8 the trash restores by its own id, states the count once, and say
 
 await check('P9 the video studio always offers the diagnostics record and the behaviour report', async () => {
   await openWorkspace('普通生图')
-  const videoTab = [...view.querySelectorAll('[role="tablist"] button')].find(button => (button.textContent ?? '').includes('生视频'))
-  assert.ok(videoTab !== undefined, 'the video mode entry is present')
-  videoTab.dispatchEvent(new jsdomWindow.MouseEvent('click', { bubbles: true }))
+  await openWorkspace('视频')
   await waitForSelector(view, '[data-diagnostics-button]')
   // Zero tasks is the state a fresh install is in, and it is the one the entry
   // used to vanish in: nothing else on this surface opens the record.
@@ -973,22 +1131,16 @@ const musicPanel = () => {
 const buttonWithText = (scope, text) => [...scope.querySelectorAll('button')]
   .find(entry => (entry.textContent ?? '').trim() === text)
 
-/** The history lives in a drawer now: open it if it is closed. */
-const openHistoryDrawer = async () => {
-  if (musicPanel().querySelector('[data-history-drawer]') !== null) return
-  const open = musicPanel().querySelector('[data-history-open]')
-  assert.ok(open !== null, 'the header offers the history button')
-  open.dispatchEvent(click())
-  await waitForSelector(musicPanel(), '[data-history-drawer]')
-}
-
-/** Select one history entry by its title through the drawer. */
+/** Select one music entry by its title through the shared history rail. */
 const selectMusicEntry = async (title) => {
-  await openHistoryDrawer()
-  const card = [...musicPanel().querySelectorAll('article')].find(entry => (entry.textContent ?? '').includes(title))
-  assert.ok(card !== undefined, `the music history offers 「${title}」`)
-  card.querySelector('button[class*="_historyName"]').dispatchEvent(click())
-  await tick(80)
+  const rail = view.querySelector('[data-dsh-imagegen-history]')
+  assert.ok(rail !== null, 'the shared history rail is rendered')
+  const row = [...rail.querySelectorAll('[data-music-row]')].find(entry => (entry.textContent ?? '').includes(title))
+  assert.ok(row !== undefined, `the shared history offers 「${title}」`)
+  row.querySelector('[data-dsh-imagegen-history-main]').dispatchEvent(click())
+  await tick(120)
+  const titleNow = () => view.querySelector('[data-music-workspace] [class*="_stageTitle"]')?.textContent ?? ''
+  assert.ok(await waitUntil(() => titleNow().includes(title), 2500), `selecting 「${title}」 switches the music stage`)
 }
 
 /** Click a labeled item inside the selected entry's 「…」 menu. */
@@ -1156,7 +1308,38 @@ await check('M5 the music workbench still exposes no model picker or model name'
   const selects = [...panel.querySelectorAll('select')]
   assert.equal(selects.length, 1, 'the only dropdown is the vocal-language control')
   assert.ok((selects[0]?.textContent ?? '').includes('日本語'), 'the vocal-language dropdown offers Japanese')
-  assert.equal(/music2|ace-step|minimax-music3/i.test(panel.textContent ?? ''), false, 'no engine name reaches the user')
+  assert.equal(/music2|ace-step|minimax-music3|ace-music-flash/i.test(panel.textContent ?? ''), false, 'no engine name reaches the user')
+})
+
+await check('M8 the fast-song tier is selectable and submits the flash route without exposing the engine name', async () => {
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  const panel = musicPanel()
+  const songMode = [...panel.querySelectorAll('nav button')].find(button => (button.textContent ?? '').includes('写歌'))
+  assert.ok(songMode !== undefined, 'the music rail offers 写歌')
+  songMode.dispatchEvent(click())
+  await tick(80)
+  const flashCard = panel.querySelector('[data-tier="flash"]')
+  assert.ok(flashCard !== null, 'the fast-song tier card is rendered')
+  assert.ok((flashCard.textContent ?? '').includes('快成曲'), 'the tier has a user-facing name')
+  flashCard.dispatchEvent(click())
+  await tick(80)
+  assert.equal(panel.querySelector('[data-tier="flash"]')?.getAttribute('data-active'), 'true', 'selecting the fast-song tier marks it active')
+  assert.equal(panel.querySelector('input[placeholder="120"]')?.disabled, true, 'fast-song disables BPM control like another hint-only tier')
+  assert.equal(/ace-music-flash/i.test(panel.textContent ?? ''), false, 'the engine name stays hidden in the UI')
+
+  await fillMusicPrompt('轻快的夏日民谣')
+  const lyricsArea = panel.querySelector('#music-lyrics')
+  const setValue = Object.getOwnPropertyDescriptor(jsdomWindow.HTMLTextAreaElement.prototype, 'value').set
+  setValue.call(lyricsArea, '[Verse]\n快成曲测试歌词')
+  lyricsArea.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+  await tick(60)
+  musicState.submits.length = 0
+  const sent = await submitMusic()
+  assert.equal(sent.play, 'song')
+  assert.equal(sent.tier, 'flash')
+  assert.equal(sent.prompt, '轻快的夏日民谣')
+  assert.equal(sent.lyrics, '[Verse]\n快成曲测试歌词')
 })
 
 await check('M6 a clip node takes the picture\u2019s own ratio, once, and never overrides a manual size', async () => {
@@ -1225,6 +1408,474 @@ await check('M7 a scored clip whose canvas is gone is reported, not dropped onto
   // Put the fixture back for anything that runs after this check.
   musicState.entries[0] = { ...musicState.entries[0], targetVideo: { ...musicState.entries[0].targetVideo, canvasId: 'canvas-one' } }
   musicState.mixVideoUrl = '/api/dsh-imagegen/video/file/clip-scored-0.mp4'
+})
+
+await check('U1 one history rail serves voice and music, and mode switches keep the selected work', async () => {
+  await openWorkspace('音乐')
+  await waitForSelector(view, '[data-music-workspace]')
+  const railInMusic = view.querySelector('[data-dsh-imagegen-history]')
+  assert.ok(railInMusic !== null, 'the shared history is visible beside music')
+  assert.ok(railInMusic.querySelector('[data-voice-row]') !== null, 'the music workspace sees voice entries')
+
+  await openWorkspace('语音')
+  await waitForSelector(view, '[data-voice-workspace]')
+  const rail = view.querySelector('[data-dsh-imagegen-history]')
+  assert.ok(rail !== null, 'the shared history is visible beside voice')
+  assert.ok(rail.querySelector('[data-music-row]') !== null, 'the voice workspace sees music entries')
+  assert.equal(rail.querySelectorAll('[data-voice-row]').length, 2)
+  const voiceStageTitle = () => view.querySelector('[data-voice-workspace] [class*="_resultTitle"]')?.textContent ?? ''
+  assert.ok(await waitUntil(() => voiceStageTitle().includes('晚风旁白'), 2500), 'the newest voice work opens on the result stage')
+
+  const second = [...rail.querySelectorAll('[data-voice-row]')].find(row => (row.textContent ?? '').includes('清晨播报'))
+  assert.ok(second !== undefined)
+  second.querySelector('[data-dsh-imagegen-history-main]').dispatchEvent(click())
+  assert.ok(await waitUntil(() => voiceStageTitle().includes('清晨播报'), 2500), 'a voice history row selects its detail in the stage')
+
+  const design = [...view.querySelectorAll('[data-voice-workspace] [class*="_modeButton"]')].find(button => (button.textContent ?? '').includes('声音设计'))
+  assert.ok(design !== undefined)
+  design.dispatchEvent(click())
+  await tick(80)
+  assert.ok(voiceStageTitle().includes('清晨播报'), 'switching the voice mode keeps the selected work visible')
+
+  const toDelete = [...rail.querySelectorAll('[data-voice-row]')].find(row => (row.textContent ?? '').includes('清晨播报'))
+  toDelete.querySelector('button[data-danger]').dispatchEvent(click())
+  assert.ok(await waitUntil(() => speechState.removeCalls === 1 && rail.querySelectorAll('[data-voice-row]').length === 1, 2500), 'deleting from the shared rail updates the rail')
+  assert.ok(await waitUntil(() => voiceStageTitle().includes('晚风旁白'), 2500), 'the voice stage falls back after its selected row is deleted')
+})
+
+await check('U2 the clone reference can come from history or a dropped history row, not just a file dialog', async () => {
+  await openWorkspace('语音')
+  await waitForSelector(view, '[data-voice-workspace]')
+  const clone = [...view.querySelectorAll('[data-voice-workspace] button')].find(button => (button.textContent ?? '').includes('声音克隆'))
+  assert.ok(clone !== undefined)
+  clone.dispatchEvent(click())
+  await waitForSelector(view, '[data-voice-workspace] [data-media-slot]')
+  const slot = () => view.querySelector('[data-voice-workspace] [data-media-slot]')
+  assert.equal(slot().querySelectorAll('input[type="file"]').length, 1, 'a local file remains a fallback, not the primary input')
+  assert.ok(slot().querySelector('[data-media-history-open]') !== null, 'the slot offers history')
+  assert.ok((slot().querySelector('[data-media-record]')?.textContent ?? '').includes('麦克风录音'), 'the slot offers microphone recording')
+
+  slot().querySelector('[data-media-history-open]').dispatchEvent(click())
+  await waitForSelector(jsdomDocument.body, '[data-media-picker]')
+  const picker = jsdomDocument.querySelector('[data-media-picker]')
+  assert.ok(picker.querySelectorAll('[data-media-item]').length >= 3, 'the picker lists voice candidates and music')
+  const quoted = [...picker.querySelectorAll('[data-media-item]')].find(item => (item.textContent ?? '').includes('晚风旁白') && (item.textContent ?? '').includes('候选 1'))
+  assert.ok(quoted !== undefined, 'the voice entry appears with its candidate')
+  quoted.querySelector('[data-media-item-main]').dispatchEvent(click())
+  const slotReady = () => slot().querySelector('[data-ready="true"]') !== null
+  assert.ok(await waitUntil(() => jsdomDocument.querySelector('[data-media-picker]') === null && slotReady(), 2500), 'picking a history item fills the slot')
+  const voiceText = view.querySelector('[data-voice-workspace]').textContent ?? ''
+  assert.ok(voiceText.includes('晚风旁白.wav'), 'the picked history clip fills the slot with its name')
+  const transcript = [...view.querySelectorAll('[data-voice-workspace] textarea')].find(area => area.value === '今晚的风很轻。')
+  assert.ok(transcript !== undefined, 'a speech history pick brings its exact transcript along')
+
+  slot().querySelector('[data-media-remove]').dispatchEvent(click())
+  await waitUntil(() => !slotReady())
+  const drop = new jsdomWindow.Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(drop, 'dataTransfer', {
+    value: {
+      files: [],
+      getData: type => type === 'application/x-dsh-imagegen-media' ? JSON.stringify({ kind: 'music', id: 'entry-plain' }) : '',
+      types: ['application/x-dsh-imagegen-media'],
+    },
+  })
+  slot().querySelector('[data-media-dropzone]').dispatchEvent(drop)
+  assert.ok(await waitUntil(() => slotReady(), 2500), 'dropping a music history row fills the slot')
+  assert.ok((slot().textContent ?? '').includes('晚风.mp3'), 'the dropped music row becomes the reference audio')
+  const staleTranscript = [...view.querySelectorAll('[data-voice-workspace] textarea')].some(area => area.value === '今晚的风很轻。')
+  assert.equal(staleTranscript, false, 'a music reference never leaves the previous clip\u2019s transcript behind')
+})
+
+await check('U3 microphone recording fills the clone reference with a real mono WAV', async () => {
+  const state = { processor: null, sampleRate: 24000, stopped: 0 }
+  class FakeAudioContext {
+    constructor () { this.sampleRate = state.sampleRate; this.destination = {} }
+    createMediaStreamSource () { return { connect () {}, disconnect () {} } }
+    createScriptProcessor () {
+      const processor = { connect () {}, disconnect () {}, onaudioprocess: null }
+      state.processor = processor
+      return processor
+    }
+    createGain () { return { gain: { value: 0 }, connect () {}, disconnect () {} } }
+    async resume () {}
+    async close () {}
+  }
+  jsdomWindow.AudioContext = FakeAudioContext
+  Object.defineProperty(jsdomWindow.navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: async () => ({ getTracks: () => [{ stop () { state.stopped += 1 } }] }) },
+  })
+
+  const slot = () => view.querySelector('[data-voice-workspace] [data-media-slot]')
+  const dropzone = () => slot().querySelector('[data-media-dropzone]')
+  const record = () => slot().querySelector('[data-media-record]')
+  record().dispatchEvent(click())
+  assert.ok(await waitUntil(() => dropzone().getAttribute('data-recording') === 'true', 2000), 'clicking record starts the microphone capture')
+  assert.ok(state.processor !== null, 'the recorder attached an audio processor')
+  const chunk = new Float32Array(state.sampleRate).fill(0.1)
+  for (let second = 0; second < 4; second += 1) {
+    state.processor.onaudioprocess({ inputBuffer: { getChannelData: () => chunk } })
+  }
+  record().dispatchEvent(click())
+  assert.ok(await waitUntil(() => slot().querySelector('[data-ready="true"]') !== null && dropzone().getAttribute('data-recording') !== 'true', 2500), 'stopping fills the slot')
+  const recorded = await waitUntil(() => (slot().textContent ?? '').includes('录音-') && ((slot().querySelector('audio')?.getAttribute('src') ?? '').startsWith('data:audio/wav;base64,')), 2500)
+  if (!recorded) console.log('DEBUG U3', JSON.stringify({ text: slot().textContent, src: (slot().querySelector('audio')?.getAttribute('src') ?? '').slice(0, 40), stopped: state.stopped }))
+  assert.ok(recorded, 'the encoded recording replaces the slot value')
+  assert.equal(state.stopped, 1, 'the microphone track is released after recording')
+  assert.ok((slot().textContent ?? '').includes('录音-') && (slot().textContent ?? '').includes('来自历史') === false, 'the slot labels the clip as a recording')
+  const audio = slot().querySelector('audio')
+  const src = audio?.getAttribute('src') ?? ''
+  assert.ok(src.startsWith('data:audio/wav;base64,'), 'the recording is a WAV data URL the host already accepts')
+  const wav = Buffer.from(src.slice('data:audio/wav;base64,'.length), 'base64')
+  assert.equal(wav.subarray(0, 4).toString(), 'RIFF')
+  assert.equal(wav.readUInt16LE(22), 1, 'mono')
+  assert.equal(wav.readUInt16LE(34), 16, '16-bit PCM')
+  assert.equal(wav.readUInt32LE(24), 24000, 'keeps the capture sample rate')
+  assert.ok(wav.byteLength > 150000, 'four seconds of samples were encoded')
+})
+
+await check('U4 the shared history stays visible on the canvas and a voice row drops in as an audio node', async () => {
+  await openWorkspace('画布')
+  await waitForSelector(view, '[data-canvas-workspace]')
+  const rail = view.querySelector('[data-dsh-imagegen-history]')
+  assert.ok(rail !== null, 'the shared history is visible beside the canvas')
+  assert.ok(rail.querySelector('[data-music-row]') !== null, 'music rows stay reachable on the canvas')
+  const drop = new jsdomWindow.MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 60, clientY: 80 })
+  Object.defineProperty(drop, 'dataTransfer', {
+    value: {
+      files: [],
+      types: ['application/x-dsh-imagegen-media'],
+      getData: type => type === 'application/x-dsh-imagegen-media' ? JSON.stringify({ kind: 'voice', id: 'voice-one', candidate: 1 }) : '',
+    },
+  })
+  canvasWorkspace().querySelector('[class*="_viewport"]').dispatchEvent(drop)
+  assert.ok(await waitUntil(() => speechState.imports.length === 1, 2500), 'dropping the voice row asks the host to copy its audio')
+  assert.equal(speechState.imports[0].takeId, 'voice-one:1')
+  assert.ok(await waitUntil(() => (canvasSaves.at(-1)?.nodes ?? []).some(node => node.metadata?.asset?.assetId === 'voice-audio-1'), 3000), 'the copied audio lands on the canvas as a file node')
+})
+
+await check('U5 a take can pick music from history and becomes a new music-backed work', async () => {
+  await openWorkspace('语音')
+  await waitForSelector(view, '[data-voice-workspace]')
+  const voiceStageTitle = () => view.querySelector('[data-voice-workspace] [class*="_resultTitle"]')?.textContent ?? ''
+  assert.ok(await waitUntil(() => voiceStageTitle().includes('晚风旁白'), 2500))
+  const addMusic = [...view.querySelectorAll('[data-voice-workspace] button')].find(button => (button.textContent ?? '').trim() === '配乐')
+  assert.ok(addMusic !== undefined, 'the take offers an add-music action')
+  addMusic.dispatchEvent(click())
+  await waitForSelector(view, '[data-voice-workspace] [data-voice-bgm]')
+  const bar = view.querySelector('[data-voice-workspace] [data-voice-bgm]')
+  const select = bar.querySelector('select')
+  assert.ok(select !== null, 'the bar lists music history')
+  select.value = 'entry-plain'
+  select.dispatchEvent(new jsdomWindow.Event('change', { bubbles: true }))
+  await tick(80)
+  const submit = [...bar.querySelectorAll('button')].find(button => (button.textContent ?? '').includes('生成带配乐成品'))
+  assert.ok(submit !== undefined && submit.disabled === false)
+  submit.dispatchEvent(click())
+  assert.ok(await waitUntil(() => speechState.mixes.length === 1, 2500), 'submitting asks the host to mix')
+  assert.deepEqual(speechState.mixes[0], { takeId: 'voice-one:1', musicEntryId: 'entry-plain', musicVolume: 0.25 })
+  assert.ok(await waitUntil(() => voiceStageTitle().includes('晚风旁白 · 配乐'), 2500), 'the new music-backed work opens on the stage')
+  assert.ok(await waitUntil(() => [...view.querySelectorAll('[data-dsh-imagegen-history] [data-voice-row]')].some(row => (row.textContent ?? '').includes('晚风旁白 · 配乐')), 2500), 'the new work appears in the shared history')
+})
+
+await check('U6 dragging an audio node onto a video node offers keep/replace and produces a new clip', async () => {
+  canvasDocument.nodes = [
+    {
+      id: 'mix-video-node', type: 'video', title: '待配音视频', x: 100, y: 100, width: 240, height: 135,
+      metadata: { status: 'success', video: { url: '/api/dsh-imagegen/video/file/mix-target-0.mp4', mime: 'video/mp4', duration: 5 } },
+    },
+    {
+      id: 'mix-audio-node', type: 'file', title: '配音素材', x: 500, y: 100, width: 180, height: 120,
+      metadata: {
+        status: 'success', fileKind: 'audio',
+        asset: {
+          assetId: 'mix-audio-asset', url: '/api/dsh-imagegen/canvas/asset/mix-audio-asset', mime: 'audio/wav', bytes: 2048,
+          width: 0, height: 0, kind: 'file', name: '配音素材.wav', origin: 'upload',
+        },
+      },
+    },
+  ]
+  canvasDocument.connections = []
+  await remountCanvas()
+  await waitForSelector(view, '[data-canvas-workspace] [data-node-id="mix-video-node"]')
+  const audioNode = view.querySelector('[data-canvas-workspace] [data-node-id="mix-audio-node"]')
+  const handle = audioNode.querySelector('[data-audio-drag]')
+  assert.ok(handle !== null, 'an audio file node exposes its drag affordance')
+  const store = {}
+  const dataTransfer = {
+    files: [], types: ['application/x-dsh-imagegen-media'], effectAllowed: '',
+    setData: (type, value) => { store[type] = value },
+    getData: type => store[type] ?? '',
+  }
+  const start = new jsdomWindow.Event('dragstart', { bubbles: true, cancelable: true })
+  Object.defineProperty(start, 'dataTransfer', { value: dataTransfer })
+  handle.dispatchEvent(start)
+  const payload = JSON.parse(store['application/x-dsh-imagegen-media'] ?? '{}')
+  assert.equal(payload.kind, 'audio-node')
+  assert.equal(payload.assetId, 'mix-audio-asset')
+
+  const drop = new jsdomWindow.MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 80, clientY: 90 })
+  Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
+  view.querySelector('[data-canvas-workspace] [data-node-id="mix-video-node"]').dispatchEvent(drop)
+  await waitForSelector(view, '[data-canvas-audio-mix]')
+  const prompt = view.querySelector('[data-canvas-audio-mix]')
+  assert.equal(prompt.querySelectorAll('button').length, 3, 'the prompt offers mix, replace and cancel')
+  prompt.querySelector('[data-mix-mode="replace"]').dispatchEvent(click())
+  assert.ok(await waitUntil(() => voiceMixVideoCalls.length === 1, 2500), 'choosing replace calls the local mix')
+  const call = voiceMixVideoCalls[0]
+  assert.equal(call.audioAssetId, 'mix-audio-asset')
+  assert.equal(call.mode, 'replace')
+  assert.equal(call.video.url, '/api/dsh-imagegen/video/file/mix-target-0.mp4')
+  assert.equal(call.video.mime, 'video/mp4')
+  assert.equal(call.video.canvasId, 'canvas-one')
+  assert.ok(await waitUntil(() => view.querySelector('[data-canvas-audio-mix]') === null, 2000), 'the prompt closes after choosing')
+  assert.ok(await waitUntil(() => [...view.querySelectorAll('[data-canvas-workspace] [data-node-id]')].some(element => (element.textContent ?? '').includes('配音合成')), 2500), 'the mixed result appears as a new node')
+  assert.ok(await waitUntil(() => (canvasSaves.at(-1)?.nodes ?? []).some(node => node.type === 'video' && String(node.metadata?.video?.url ?? '').includes('mix-result-0')), 3000), 'the mixed clip is saved to the canvas')
+  assert.ok((canvasSaves.at(-1)?.nodes ?? []).some(node => node.id === 'mix-video-node'), 'the source video is not overwritten')
+})
+
+await check('U7 exact design expands a brief into editable layout JSON and submits Design 2', async () => {
+  await openWorkspace('普通生图')
+  // Earlier checks leave the board on a video history entry; start a fresh
+  // creation so the image result surface is the one on screen.
+  const newCreation = view.querySelector('[data-history-new]')
+  assert.ok(newCreation !== null, 'the studio offers a fresh-creation action')
+  newCreation.dispatchEvent(click())
+  await tick(80)
+  const exactTab = view.querySelector('#dsh-imagegen-mode-exact')
+  assert.ok(exactTab !== null, 'the studio exposes the exact-design mode tab')
+  exactTab.dispatchEvent(click())
+  await waitForSelector(view, '[data-exact-workspace]')
+
+  const square = [...view.querySelectorAll('button')].find(button => (button.textContent ?? '').includes('1:1 方图'))
+  assert.ok(square !== undefined, 'the size pills remain available in exact mode')
+  square.dispatchEvent(click())
+  await tick(60)
+
+  const setTextarea = Object.getOwnPropertyDescriptor(jsdomWindow.HTMLTextAreaElement.prototype, 'value').set
+  const brief = view.querySelector('[data-exact-brief]')
+  assert.ok(brief !== null, 'the exact workspace has a brief field')
+  setTextarea.call(brief, '方形发布会海报，米白底，黑色大标题“精确生图”')
+  brief.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+  await tick(60)
+
+  const enhance = view.querySelector('[data-exact-enhance]')
+  assert.ok(enhance !== null, 'the exact workspace has the layout prompt-enhance button')
+  enhance.dispatchEvent(click())
+  assert.ok(await waitUntil(() => designEnhanceCalls.length === 1, 2500), 'enhancement reaches the host chat seam')
+  assert.equal(designEnhanceCalls[0].mode, 'design')
+  assert.equal(designEnhanceCalls[0].aspectRatio, '1:1')
+  assert.ok((designEnhanceCalls[0].prompt ?? '').includes('精确生图'))
+
+  const layout = view.querySelector('[data-exact-layout]')
+  assert.ok(layout !== null, 'the enhanced layout JSON is editable')
+  assert.ok(await waitUntil(() => (layout.value ?? '').includes('"canvas_settings"'), 2500), 'the fetched JSON fills the editor')
+  assert.ok((layout.value ?? '').includes('"layers"'))
+
+  const submit = view.querySelector('[class*="generateButton"]')
+  assert.ok(submit !== null, 'the exact workspace has a generate button')
+  assert.equal(submit.disabled, false, 'a valid layout JSON enables generation')
+  submit.dispatchEvent(click())
+  assert.ok(await waitUntil(() => imageStudioSubmits.length === 1, 2500), 'exact design submits through the image task queue')
+  const request = imageStudioSubmits[0]
+  assert.equal(request.workflow, 'design')
+  assert.equal(request.mode, 'text')
+  assert.equal(request.model, 'Design 2')
+  assert.ok(String(request.prompt).startsWith('{'), 'the JSON layout is the image prompt')
+  assert.ok(String(request.prompt).includes('"canvas_settings"'))
+  assert.equal(request.size, '1:1')
+  assert.ok(await waitUntil(() => imageStudioTasks[0]?.served === true, 3500), 'the exact result is hydrated before the next submission')
+  await tick(120)
+})
+
+await check('U8 image layers takes one reference, a layer count and renders the labelled RGBA layers', async () => {
+  const layersTab = view.querySelector('#dsh-imagegen-mode-layers')
+  assert.ok(layersTab !== null, 'the studio exposes the image-layers mode tab')
+  layersTab.dispatchEvent(click())
+  await waitForSelector(view, '[data-layer-settings]')
+
+  const fileInput = view.querySelector('[data-edit-references] input[type="file"]')
+  assert.ok(fileInput !== null, 'the layers workspace exposes its reference uploader')
+  const file = new jsdomWindow.File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'poster.png', { type: 'image/png' })
+  Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
+  fileInput.dispatchEvent(new jsdomWindow.Event('change', { bubbles: true }))
+  assert.ok(await waitUntil(() => view.querySelector('[data-edit-reference]') !== null, 2500), 'the reference image is read for the layer request')
+
+  const setInput = Object.getOwnPropertyDescriptor(jsdomWindow.HTMLInputElement.prototype, 'value').set
+  const countInput = view.querySelector('[data-layer-count]')
+  assert.ok(countInput !== null, 'the layers workspace exposes the layer-count field')
+  setInput.call(countInput, '3')
+  countInput.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+  await tick(60)
+
+  // The prompt is optional for decomposition; clear any prose carried over from
+  // the exact brief so the host receives its neutral layers-only default.
+  const promptArea = view.querySelector('textarea')
+  assert.ok(promptArea !== null, 'the ordinary prompt field is reused for an optional overall description')
+  const setTextarea = Object.getOwnPropertyDescriptor(jsdomWindow.HTMLTextAreaElement.prototype, 'value').set
+  setTextarea.call(promptArea, '')
+  promptArea.dispatchEvent(new jsdomWindow.Event('input', { bubbles: true }))
+
+  const submit = view.querySelector('[class*="generateButton"]')
+  assert.ok(submit !== null, 'the layers workspace has a generate button')
+  assert.equal(submit.disabled, false)
+  submit.dispatchEvent(click())
+  assert.ok(await waitUntil(() => imageStudioSubmits.length === 2, 2500), 'layers submits through the image task queue')
+  const request = imageStudioSubmits[1]
+  assert.equal(request.workflow, 'layers')
+  assert.equal(request.mode, 'edit')
+  assert.equal(request.model, 'Design Layer 2 · 图片分层')
+  assert.equal(request.layers, 3)
+  assert.equal(request.n, 1)
+  assert.ok(String(request.image).startsWith('data:image/png;base64,'))
+  assert.equal(request.prompt, '完整保留输入图像的内容、构图与细节。')
+
+  assert.ok(await waitUntil(() => view.querySelectorAll('[data-layer-label]').length === 4, 4500), 'the result board shows the composite plus three labelled layers')
+  assert.deepEqual(
+    [...view.querySelectorAll('[data-layer-label]')].map(node => (node.textContent ?? '').trim()),
+    ['合成图', '图层 1', '图层 2', '图层 3'],
+  )
+})
+
+await check('U9 video super-resolution stages a local clip and submits RelayVSR in upscale mode', async () => {
+  await openWorkspace('视频')
+  await waitForSelector(view, '#dsh-video-prompt')
+
+  const upscaleTab = [...view.querySelectorAll('[role="tablist"] button')]
+    .find(button => (button.textContent ?? '').trim() === '视频超分')
+  assert.ok(upscaleTab !== undefined, 'the video studio exposes the video-upscale mode tab')
+  upscaleTab.dispatchEvent(click())
+  await waitForSelector(view, '[data-video-upscale-panel]')
+
+  const fileInput = view.querySelector('[data-video-upscale-file]')
+  assert.ok(fileInput !== null, 'the upscale mode has a source-video file input')
+  const file = new jsdomWindow.File(
+    [new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50])],
+    'source.mp4',
+    { type: 'video/mp4' },
+  )
+  Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
+  fileInput.dispatchEvent(new jsdomWindow.Event('change', { bubbles: true }))
+  assert.ok(await waitUntil(() => view.querySelector('[data-video-upscale-panel] video') !== null, 2500), 'the picked video is staged in the panel')
+
+  const submit = [...view.querySelectorAll('button')].find(button => (button.textContent ?? '').trim() === '开始超分')
+  assert.ok(submit !== undefined, 'the upscale submit button is rendered')
+  assert.equal(submit.disabled, false, 'a staged video enables the upscale action')
+  submit.dispatchEvent(click())
+  assert.ok(await waitUntil(() => videoStudioSubmits.length === 1, 2500), 'the upscale request reaches the video task queue')
+  const request = videoStudioSubmits[0]
+  assert.equal(request.mode, 'upscale')
+  assert.equal(request.model, 'relayvsr')
+  assert.equal(request.channelId, 'suanli-gateway')
+  assert.equal(request.resolution, '2K')
+  assert.equal(request.prompt, '视频超分放大，保持源视频内容、时长和音轨不变。')
+  assert.ok(String(request.sourceVideo).startsWith('data:video/mp4;base64,'), 'the source is sent as a video data URL')
+})
+
+await check('U10 the grouped primary nav returns to the last image playbook and keeps its secondary tabs', async () => {
+  // U9 left the studio on 视频; the last image context was 普通生图 → 图片分层.
+  const primaryNav = view.querySelector('[role="tablist"][aria-label="创作模式"]')
+  assert.ok(primaryNav !== null, 'the primary nav keeps its accessible name')
+  assert.deepEqual(
+    [...primaryNav.querySelectorAll('button')].map(button => (button.textContent ?? '').trim()),
+    ['生图', '视频', '音乐', '语音', '无限画布', '素材库'],
+  )
+  await openWorkspace('生图')
+  assert.ok(view.querySelector('[data-image-play="normal"]') !== null, 'the 生图 shelf shows its secondary playbooks')
+  assert.equal(view.querySelector('#dsh-imagegen-mode-layers')?.getAttribute('aria-selected'), 'true', 'returning to 生图 restores the last mode')
+
+  const ecommerce = view.querySelector('[data-image-play="ecommerce"]')
+  assert.ok(ecommerce !== null)
+  ecommerce.dispatchEvent(click())
+  await tick(120)
+  assert.equal(view.querySelector('[data-image-play="ecommerce"]')?.getAttribute('aria-selected'), 'true')
+  await openWorkspace('视频')
+  await openWorkspace('生图')
+  assert.equal(view.querySelector('[data-image-play="ecommerce"]')?.getAttribute('aria-selected'), 'true', 'the last image playbook survives a modality switch')
+})
+
+await check('U11 an image-history row drags into 参考图片 and respects the selected model cap', async () => {
+  await openWorkspace('普通生图')
+  const editTab = view.querySelector('#dsh-imagegen-mode-edit')
+  assert.ok(editTab !== null, 'the studio offers 图生图 mode')
+  editTab.dispatchEvent(click())
+  await waitForSelector(view, '[data-edit-references]')
+
+  const referenceSection = () => view.querySelector('[data-edit-references]')
+  const references = () => [...referenceSection().querySelectorAll('[data-edit-reference]')]
+  const initialCount = references().length
+  assert.ok(initialCount >= 1, 'the earlier layers upload still gives a reference to compare against')
+
+  const row = [...view.querySelectorAll('[data-dsh-imagegen-history] [data-kind="image"]')]
+    .find(candidate => (candidate.textContent ?? '').includes('历史里的白瓷杯'))
+  assert.ok(row !== undefined, 'the seeded image history row is visible')
+  assert.equal(row.getAttribute('draggable'), 'true', 'the image row is draggable while a reference slot is live')
+  assert.ok(row.hasAttribute('data-history-image-drag'), 'the row exposes the image-history drag source')
+
+  const store = {}
+  const dataTransfer = {
+    files: [],
+    types: ['application/x-dsh-imagegen-history-image'],
+    getData: type => store[type] ?? '',
+    setData: (type, value) => { store[type] = value },
+  }
+  const start = new jsdomWindow.Event('dragstart', { bubbles: true, cancelable: true })
+  Object.defineProperty(start, 'dataTransfer', { value: dataTransfer })
+  row.dispatchEvent(start)
+  const payload = JSON.parse(store['application/x-dsh-imagegen-history-image'] ?? '{}')
+  assert.equal(payload.url, '/api/dsh-imagegen/history/image/history-drag.png', 'the drag carries the stored image URL')
+  assert.equal(payload.mime, 'image/png')
+  assert.ok((payload.name ?? '').startsWith('历史里的白瓷杯'), 'the payload carries a human-readable file name')
+
+  for (const type of ['dragenter', 'dragover']) {
+    const drag = new jsdomWindow.Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(drag, 'dataTransfer', { value: dataTransfer })
+    referenceSection().dispatchEvent(drag)
+  }
+  await tick(50)
+  assert.equal(referenceSection().getAttribute('data-drag-over'), 'true', 'the reference area lights up while a history image hovers')
+  assert.ok((referenceSection().textContent ?? '').includes('历史记录里的图片拖到这里'), 'the reference area explains the drag gesture')
+
+  const drop = new jsdomWindow.Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer })
+  referenceSection().dispatchEvent(drop)
+  assert.ok(await waitUntil(() => references().length === initialCount + 1, 2500), 'dropping the image adds exactly one reference')
+  assert.equal(referenceSection().getAttribute('data-drag-over'), null, 'the drop clears the highlight')
+  const added = references().at(-1)
+  assert.ok((added.querySelector('img')?.getAttribute('src') ?? '').startsWith('data:image/png;base64,'), 'the fetched history bytes become a regular data-URL reference')
+  assert.ok((added.querySelector('img')?.getAttribute('alt') ?? '').includes('历史里的白瓷杯'), 'the added reference keeps the image name')
+  assert.ok(requestPaths.includes('/api/dsh-imagegen/history/image/history-drag.png'), 'the drop fetched through the history image route')
+
+  const layersTab = view.querySelector('#dsh-imagegen-mode-layers')
+  assert.ok(layersTab !== null, 'the layers mode is available for the cap check')
+  layersTab.dispatchEvent(click())
+  await waitForSelector(view, '[data-layer-settings]')
+  await tick(200)
+  assert.ok((view.textContent ?? '').includes('最多支持 1 张参考图'), 'layers now shows its one-reference cap')
+  const cappedCount = references().length
+  assert.equal(view.querySelector('[data-canvas-error-banner]'), null, 'the cap warning is a notice, not an error banner yet')
+  const refusedDrop = new jsdomWindow.Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(refusedDrop, 'dataTransfer', { value: dataTransfer })
+  referenceSection().dispatchEvent(refusedDrop)
+  assert.ok(await waitUntil(() => view.querySelector('[data-canvas-error-banner]') !== null, 1500), 'an over-cap drop explains the limit')
+  const errorBanner = view.querySelector('[data-canvas-error-banner]')
+  const errorToggle = errorBanner.querySelector('[data-error-toggle]')
+  assert.ok(errorToggle !== null, 'the error offers its detail disclosure')
+  errorToggle.dispatchEvent(click())
+  await tick(60)
+  assert.ok((errorBanner.textContent ?? '').includes('最多添加 1 张参考图'), 'opening the detail reads the actual limit message')
+  assert.equal(references().length, cappedCount, 'the over-cap drop adds no reference')
+
+  const editAgain = view.querySelector('#dsh-imagegen-mode-edit')
+  assert.ok(editAgain !== null)
+  editAgain.dispatchEvent(click())
+  await waitForSelector(view, '[data-edit-references]')
+  await tick(200)
+  const clickedBefore = references().length
+  const useReference = view.querySelector('[data-history-use-reference]')
+  assert.ok(useReference !== null, 'the history row also offers a click fallback')
+  useReference.dispatchEvent(click())
+  assert.ok(await waitUntil(() => references().length === clickedBefore + 1, 2500), 'the click fallback adds the same history image')
 })
 
 /* ---------------------------------------------------------------- teardown */

@@ -312,7 +312,7 @@ function extensionForSpeech(mime: string): string {
 export async function appendSpeechHistory(
   request: SpeechGenerateRequest,
   takes: Array<{ bytes: Buffer; mime: string; duration?: number; candidate: number; seed?: number; chunks: number; attempts?: number; meanVolumeDb?: number; suspectedCollapse?: boolean }>,
-  extra: { warnings?: string[] } = {},
+  extra: { warnings?: string[]; title?: string; roles?: string[]; takeIds?: string[] } = {},
 ): Promise<SpeechHistoryEntry[]> {
   return await mutate(async () => {
     const id = randomUUID()
@@ -337,7 +337,7 @@ export async function appendSpeechHistory(
     const entry: SpeechHistoryEntry = {
       id,
       createdAt: Date.now(),
-      title: request.text.trim().replace(/\s+/g, ' ').slice(0, 32) || '未命名配音',
+      title: extra.title?.trim().slice(0, 120) || request.text.trim().replace(/\s+/g, ' ').slice(0, 32) || '未命名配音',
       purpose: request.purpose,
       model: request.model,
       text: request.text,
@@ -352,6 +352,8 @@ export async function appendSpeechHistory(
       ...request.projectId === undefined ? {} : { projectId: request.projectId },
       ...request.lineId === undefined ? {} : { lineId: request.lineId },
       ...(request.role ?? '').trim() === '' ? {} : { role: request.role?.trim() },
+      ...extra.roles === undefined || extra.roles.length === 0 ? {} : { roles: extra.roles },
+      ...extra.takeIds === undefined || extra.takeIds.length === 0 ? {} : { takeIds: extra.takeIds },
       ...extra.warnings === undefined || extra.warnings.length === 0 ? {} : { warnings: extra.warnings },
     }
     const previous = (await readJsonRows(speechIndexPath(), 'entries', isSpeechEntry)).filter(row => row.id !== id)

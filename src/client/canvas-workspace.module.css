@@ -779,6 +779,23 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* Audio file nodes expose a small drag handle in the footer. Dropping it on a
+   video node offers local voice/BGM mixes; the handle re-enables pointer events
+   that the decorative footer disables. */
+.audioDragHandle {
+  flex: none;
+  pointer-events: auto;
+  cursor: grab;
+  padding: 1px 7px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-bg-layer-2);
+  user-select: none;
+}
+.audioDragHandle:active { cursor: grabbing; }
+
 .imageFooterSize {
   margin-left: auto;
   flex: none;
@@ -2454,6 +2471,7 @@
 
 .contextMenu button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .contextMenu button[data-danger] { color: var(--dsw-alias-state-error-primary, #ec1313); }
+.contextMenuNote { padding: 6px 10px; font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); }
 
 /* 身份锚定角标：贴在图片节点左上角。用星形语义（钉住），不是彩色强调——
    --dsw-alias-brand-primary 是中性反转色，这里只做底片。 */

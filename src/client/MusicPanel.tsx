@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
-import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier, MusicVideoTarget } from '../protocol.ts'
+import type { MusicGenerateRequest, MusicHistoryEntry, MusicPlay, MusicTaskSummary, MusicTier, MusicVideoTarget, SpeechHistoryEntry } from '../protocol.ts'
 import { alternateMusicRequest, COVER_REFERENCE_MAX_BYTES, lyricUnits, MUSIC2_LYRIC_UNITS_MAX, routeMusic, YUE2_ABC_MAX_CHARS } from '../music-model-catalog.ts'
 import css from './music-panel.module.css'
 import { useAudioPlayer, PlayerBar, InlinePlayer } from './music-player.tsx'
@@ -18,6 +18,7 @@ import { Download, ImagePlus, MoreHorizontal } from 'lucide-react'
 import { LyricsPanel } from './music-lyrics-panel.tsx'
 import { captureLyricChunks } from './music-lyric-capture.ts'
 import { MusicScoreView, type ScoreHandle } from './music-score.tsx'
+import { MediaSlot, type MediaSlotValue } from './MediaSlot.tsx'
 
 const POLL_INTERVAL_MS = 5_000
 const VOCAL_LANGUAGES = [
@@ -72,6 +73,15 @@ interface MusicPanelProps {
    * the new clip back on the canvas it came from.
    */
   onVideoProduced?: (video: { url: string; mime: string; duration?: number; canvasId?: string; title?: string }) => void
+  /** One-shot selection request from the shared history rail. */
+  focusEntryId?: string
+  onFocusHandled?: () => void
+  onSelectedChange?: (entryId: string | null) => void
+  onHistoryChanged?: () => void
+  /** Changes when another surface mutated the music history (delete/clear). */
+  historySyncToken?: number
+  /** Used by the shared audio picker when a cover reference comes from voice history. */
+  voiceHistory?: readonly SpeechHistoryEntry[]
 }
 
 function numericInput(value: string): number | undefined {
@@ -156,7 +166,7 @@ function validateAbcText(value: string): string | undefined {
   return undefined
 }
 
-export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onVideoTargetHandled, onVideoProduced }: MusicPanelProps) {
+export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onVideoTargetHandled, onVideoProduced, focusEntryId, onFocusHandled, onSelectedChange, onHistoryChanged, historySyncToken, voiceHistory = [] }: MusicPanelProps) {
   const [play, setPlay] = useState<MusicPlay>('song')
   const [tier, setTier] = useState<MusicTier>('standard')
   const [prompt, setPrompt] = useState('')
@@ -207,6 +217,9 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
   const loadingTasks = useRef(false)
 
   const precisionAllowed = play === 'song' || play === 'instrumental' || (play === 'cover' && coverMode === 'fast')
+  /** Master and flash both take target duration as a hint only; the standard
+   *  tier is the one that can honour exact duration / BPM / key controls. */
+  const nonStandardTier = tier !== 'standard'
   const draft = useMemo<MusicGenerateRequest>(() => {
     const durationSeconds = precisionAllowed ? numericInput(duration) : undefined
     return {
@@ -217,10 +230,10 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       // wire payload matches what the mode means.
       ...play === 'instrumental' || play === 'video-bgm' ? {} : { lyrics },
       ...play === 'instrumental' || play === 'song' && instrumental ? { instrumental: true } : {},
-      ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: tier === 'master' ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
-      ...!precisionAllowed || tier === 'master' || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
-      ...!precisionAllowed || tier === 'master' || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
-      ...(precisionAllowed || play === 'score') && tier !== 'master' && vocalLanguage.trim() !== '' ? { vocalLanguage: vocalLanguage.trim() } : {},
+      ...durationSeconds === undefined ? {} : { durationSeconds, durationMode: nonStandardTier ? 'flexible' as const : exactDuration ? 'exact' as const : 'flexible' as const },
+      ...!precisionAllowed || nonStandardTier || numericInput(bpm) === undefined ? {} : { bpm: numericInput(bpm) },
+      ...!precisionAllowed || nonStandardTier || keyScale.trim() === '' ? {} : { keyScale: keyScale.trim() },
+      ...(precisionAllowed || play === 'score') && !nonStandardTier && vocalLanguage.trim() !== '' ? { vocalLanguage: vocalLanguage.trim() } : {},
       ...numericInput(seed) === undefined ? {} : { seed: Math.trunc(numericInput(seed) ?? 0) },
       ...play === 'cover' && referenceAudio !== undefined ? { referenceAudio } : {},
       ...play === 'cover' && referenceAudioName !== '' ? { referenceAudioName } : {},
@@ -230,7 +243,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       ...sourceEntryId === undefined ? {} : { sourceEntryId },
       ...play === 'video-bgm' && bgmTarget !== undefined ? { targetVideo: bgmTarget } : {},
     }
-  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, coverMode, coverStrength, referenceAudio, referenceAudioName, abc, sourceEntryId, bgmTarget])
+  }, [play, tier, prompt, lyrics, instrumental, duration, exactDuration, bpm, keyScale, vocalLanguage, seed, precisionAllowed, nonStandardTier, coverMode, coverStrength, referenceAudio, referenceAudioName, abc, sourceEntryId, bgmTarget])
   const route = useMemo(() => routeMusic(draft), [draft])
   const units = useMemo(() => lyricUnits(lyrics), [lyrics])
 
@@ -240,10 +253,11 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       setHistory(entries)
       if (selectEntryId !== undefined) setSelectedId(selectEntryId)
       else setSelectedId(current => current !== null && entries.some(entry => entry.id === current) ? current : entries[0]?.id ?? null)
+      onHistoryChanged?.()
     } catch {
       // History is a convenience read; task polling still carries the live state.
     }
-  }, [api])
+  }, [api, onHistoryChanged])
 
   const refreshTasks = useCallback(async (): Promise<void> => {
     if (loadingTasks.current) return
@@ -268,6 +282,17 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     void refreshTasks()
     void refreshHistory()
   }, [active, refreshTasks, refreshHistory])
+
+  useEffect(() => {
+    if (focusEntryId === undefined) return
+    setSelectedId(focusEntryId)
+    onFocusHandled?.()
+  }, [focusEntryId, onFocusHandled])
+
+  useEffect(() => {
+    if (!active || historySyncToken === undefined) return
+    void refreshHistory()
+  }, [active, historySyncToken, refreshHistory])
 
   const hasLiveTask = tasks.some(task => task.status === 'queued' || task.status === 'running')
   useEffect(() => {
@@ -302,18 +327,15 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
 
   const selected = history.find(entry => entry.id === selectedId) ?? history[0]
 
+  useEffect(() => {
+    onSelectedChange?.(selected?.id ?? null)
+  }, [onSelectedChange, selected?.id])
+
   // One hidden <audio> drives the hero player, the karaoke lyrics and the
   // score cursor; changing the selection pauses and rewinds it (the hook's
-  // own effect), and a 播放 click on a history card queues exactly one play.
+  // own effect).
   const selectedAudioUrl = selected?.audios[0]?.url
   const player = useAudioPlayer(selectedAudioUrl)
-  const [autoplayId, setAutoplayId] = useState<string | null>(null)
-  useEffect(() => {
-    if (autoplayId !== null && selected?.id === autoplayId && selected.audios[0] !== undefined) {
-      player.play()
-      setAutoplayId(null)
-    }
-  }, [autoplayId, selected, player])
   // Score playback is the synth's own world: starting it pauses the song,
   // and starting the song stops the score — they never sound together.
   const scoreHandleRef = useRef<ScoreHandle | null>(null)
@@ -325,10 +347,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
   }, [player.playing])
   const [showAbcText, setShowAbcText] = useState(false)
   const [activeTab, setActiveTab] = useState<'lyrics' | 'score' | 'details'>('lyrics')
-  const [drawerOpen, setDrawerOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const historyButtonRef = useRef<HTMLButtonElement | null>(null)
-  const drawerRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     setShowAbcText(false)
     setMenuOpen(false)
@@ -405,22 +424,6 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     void api.musicLyricsTimingOffset(selected.id, offsetSeconds).then(entries => { setHistory(entries) }).catch(() => undefined)
   }, [selected, api])
 
-  // The drawer takes focus while it is open and gives it back to its button.
-  useEffect(() => {
-    if (!drawerOpen) return
-    const drawer = drawerRef.current
-    const focusTarget = drawer?.querySelector<HTMLElement>('[data-history-item]') ?? drawer
-    focusTarget?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawerOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      historyButtonRef.current?.focus()
-    }
-  }, [drawerOpen])
-
   // The 「…」 menu closes on Escape and on any click outside it.
   useEffect(() => {
     if (!menuOpen) return
@@ -468,28 +471,6 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
       return false
     } finally {
       setWritingLyrics(false)
-    }
-  }
-
-  const chooseReferenceFile = async (file: File | undefined): Promise<void> => {
-    if (file === undefined) return
-    const audioLike = file.type.startsWith('audio/')
-      || /\.(mp3|wav|m4a|aac|flac|ogg|opus|webm)$/i.test(file.name)
-    if (!audioLike) {
-      setError(tt('music.cover.errorAudioType'))
-      return
-    }
-    if (file.size > COVER_REFERENCE_MAX_BYTES) {
-      setError(tt('music.cover.errorTooLarge'))
-      return
-    }
-    try {
-      setReferenceAudio(await blobToDataUrl(file))
-      setReferenceAudioName(file.name)
-      setReferenceAudioBytes(file.size)
-      setError(null)
-    } catch {
-      setError(tt('music.cover.errorRead'))
     }
   }
 
@@ -697,11 +678,6 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
     }
   }
 
-  const clearHistory = async (): Promise<void> => {
-    if (!window.confirm(tt('music.confirm.clear'))) return
-    try { setHistory(await api.musicHistoryClear()); setSelectedId(null) } catch (cause) { setError(errorMessage(cause)) }
-  }
-
   const hasVideoTarget = bgmTarget !== undefined || play === 'video-bgm'
   const modes = [
     { id: 'song', name: tt('music.mode.song'), hint: tt('music.mode.songHint'), enabled: true },
@@ -763,12 +739,30 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
           {play === 'cover' ? (
             <>
               <div className={css.field}>
-                <div className={css.labelRow}><label className={css.label} htmlFor="music-reference">{tt('music.cover.referenceLabel')}</label></div>
-                <input id="music-reference" className={css.input} type="file" accept="audio/*" onChange={event => { void chooseReferenceFile(event.target.files?.[0]); event.currentTarget.value = '' }} />
-                <div className={css.referenceSummary} data-ready={referenceAudio !== undefined ? 'true' : undefined}>
-                  {referenceAudio !== undefined ? tt('music.cover.referenceReady', { name: referenceAudioName || tt('music.cover.referenceUntitled'), size: referenceAudioBytes === undefined ? '' : ` ${(referenceAudioBytes / 1024 / 1024).toFixed(1)}MB` }) : tt('music.cover.referenceHint')}
-                </div>
-                <div className={css.hint}>{tt('music.cover.historyHint')}</div>
+                <label className={css.label}>{tt('music.cover.referenceLabel')}</label>
+                <MediaSlot
+                  value={referenceAudio === undefined ? null : {
+                    dataUrl: referenceAudio,
+                    name: referenceAudioName || tt('music.cover.referenceUntitled'),
+                    bytes: referenceAudioBytes ?? 0,
+                    sourceKind: sourceEntryId === undefined ? 'local' : 'music',
+                    ...sourceEntryId === undefined ? {} : { sourceEntryId },
+                  }}
+                  onChange={(next: MediaSlotValue | null) => {
+                    setReferenceAudio(next?.dataUrl)
+                    setReferenceAudioName(next?.name ?? '')
+                    setReferenceAudioBytes(next?.bytes)
+                    setSourceEntryId(next?.sourceKind === 'music' ? next.sourceEntryId : undefined)
+                    setError(null)
+                  }}
+                  voiceHistory={voiceHistory}
+                  musicHistory={history}
+                  accept="audio/*"
+                  maxBytes={COVER_REFERENCE_MAX_BYTES}
+                  minRecordSeconds={1}
+                  maxRecordSeconds={60}
+                  placeholder={tt('music.cover.dropzone')}
+                />
               </div>
               <div className={css.field}>
                 <div className={css.label}>{tt('music.cover.modeLabel')}</div>
@@ -835,13 +829,17 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
           <div className={css.field}>
             <div className={css.label}>{tt('music.tier.label')}</div>
             <div className={css.tierGrid} role="radiogroup" aria-label={tt('music.tier.label')}>
-              <button type="button" className={css.tierCard} data-active={tier === 'standard' ? 'true' : undefined} onClick={() => { setTier('standard') }}>
+              <button type="button" className={css.tierCard} data-tier="standard" data-active={tier === 'standard' ? 'true' : undefined} onClick={() => { setTier('standard') }}>
                 <span className={css.tierName}><span>{tt('music.tier.standard')}</span></span>
                 <span className={css.tierHint}>{tt('music.tier.standardHint')}</span>
               </button>
-              <button type="button" className={css.tierCard} data-active={tier === 'master' ? 'true' : undefined} onClick={() => { setTier('master'); setInstrumental(false) }}>
+              <button type="button" className={css.tierCard} data-tier="master" data-active={tier === 'master' ? 'true' : undefined} onClick={() => { setTier('master'); setInstrumental(false) }}>
                 <span className={css.tierName}><span>{tt('music.tier.master')}</span></span>
                 <span className={css.tierHint}>{tt('music.tier.masterHint')}</span>
+              </button>
+              <button type="button" className={`${css.tierCard} ${css.tierCardFlash}`} data-tier="flash" data-active={tier === 'flash' ? 'true' : undefined} onClick={() => { setTier('flash') }}>
+                <span className={css.tierName}><span>{tt('music.tier.flash')}</span></span>
+                <span className={css.tierHint}>{tt('music.tier.flashHint')}</span>
               </button>
             </div>
           </div>
@@ -865,15 +863,15 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   </div>
                   <div className={css.field}>
                     <label className={css.label}>{tt('music.bpm')}</label>
-                    <input className={css.input} inputMode="numeric" value={bpm} disabled={tier === 'master'} onChange={event => { setBpm(event.target.value) }} placeholder="120" />
+                    <input className={css.input} inputMode="numeric" value={bpm} disabled={nonStandardTier} onChange={event => { setBpm(event.target.value) }} placeholder="120" />
                   </div>
                   <div className={css.field}>
                     <label className={css.label}>{tt('music.key')}</label>
-                    <input className={css.input} value={keyScale} disabled={tier === 'master'} onChange={event => { setKeyScale(event.target.value) }} placeholder="C major" />
+                    <input className={css.input} value={keyScale} disabled={nonStandardTier} onChange={event => { setKeyScale(event.target.value) }} placeholder="C major" />
                   </div>
                   <div className={css.field}>
                     <label className={css.label}>{tt('music.language')}</label>
-                    <select className={css.input} value={vocalLanguage} disabled={tier === 'master'} onChange={event => { setVocalLanguage(event.target.value) }}>
+                    <select className={css.input} value={vocalLanguage} disabled={nonStandardTier} onChange={event => { setVocalLanguage(event.target.value) }}>
                       <option value="">{tt('music.language.auto')}</option>
                       {VOCAL_LANGUAGES.map(language => <option key={language.value} value={language.value}>{language.label}</option>)}
                     </select>
@@ -885,13 +883,13 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                 <input className={css.input} inputMode="numeric" value={seed} onChange={event => { setSeed(event.target.value) }} placeholder={tt('music.seedPlaceholder')} />
               </div>
             </div>
-            {precisionAllowed && duration.trim() !== '' && tier !== 'master' ? (
+            {precisionAllowed && duration.trim() !== '' && !nonStandardTier ? (
               <label className={`${css.checkRow} ${css.spacedTop}`}>
                 <input type="checkbox" checked={exactDuration} onChange={event => { setExactDuration(event.target.checked) }} />
                 <span>{tt('music.durationExact')}</span>
               </label>
             ) : null}
-            <div className={`${css.hint} ${css.hintSpaced}`}>{precisionAllowed ? (tier === 'master' ? tt('music.masterAdvancedHint') : tt('music.advancedHint')) : tt('music.advancedHiddenHint')}</div>
+            <div className={`${css.hint} ${css.hintSpaced}`}>{precisionAllowed ? (tier === 'flash' ? tt('music.flashAdvancedHint') : tier === 'master' ? tt('music.masterAdvancedHint') : tt('music.advancedHint')) : tt('music.advancedHiddenHint')}</div>
           </details>
 
           {notice !== null ? <div className={css.notice} role="status">{notice}</div> : null}
@@ -913,7 +911,7 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                   <h2 className={css.stageTitle}>{selected.title}</h2>
                   <div className={css.stageMeta}>
                     <span>{formatTime(selected.createdAt)}</span>
-                    {selected.tier !== undefined ? <span>{selected.tier === 'master' ? tt('music.tier.master') : tt('music.tier.standard')}</span> : null}
+                    {selected.tier !== undefined ? <span>{selected.tier === 'master' ? tt('music.tier.master') : selected.tier === 'flash' ? tt('music.tier.flash') : tt('music.tier.standard')}</span> : null}
                     {selected.scoreAbc !== undefined ? <span>{tt('music.hasScore')}</span> : null}
                   </div>
                 </>
@@ -921,15 +919,6 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
                 <h2 className={css.stageTitle}>{tt('music.results')}</h2>
               )}
             </div>
-            <button
-              type="button"
-              ref={historyButtonRef}
-              className={css.smallButton}
-              data-history-open=""
-              onClick={() => { setDrawerOpen(true) }}
-            >
-              {tt('music.history.open', { count: history.length })}
-            </button>
           </div>
 
           {liveTask !== undefined && (liveTask.status === 'queued' || liveTask.status === 'running' || liveTask.status === 'failed') ? (
@@ -1190,42 +1179,6 @@ export function MusicPanel({ api, active = true, onAddToCanvas, videoTarget, onV
           )}
         </div>
 
-        {drawerOpen ? (
-          <>
-            <div className={css.drawerScrim} data-drawer-scrim="" onClick={() => { setDrawerOpen(false) }} />
-            <div className={css.drawer} data-history-drawer="" ref={drawerRef} role="dialog" aria-modal="true" aria-label={tt('music.history')} tabIndex={-1}>
-              <div className={css.historyHeader}>
-                <div><h3 className={css.historyTitle}>{tt('music.history')}</h3><span className={css.historyCount}>{tt('music.historyCount', { count: history.length })}</span></div>
-                <button type="button" className={css.smallButton} data-drawer-close="" onClick={() => { setDrawerOpen(false) }}>{tt('music.drawer.close')}</button>
-              </div>
-              <div className={css.historyList}>
-                {history.length === 0 ? <div className={css.historyEmpty}>{tt('music.historyEmpty')}</div> : history.map(entry => (
-                  <article key={entry.id} className={css.historyCard} data-selected={selected?.id === entry.id ? 'true' : undefined}>
-                    <button
-                      type="button"
-                      className={css.historyName}
-                      data-history-item=""
-                      onClick={() => { setSelectedId(entry.id); setDrawerOpen(false) }}
-                    >{entry.title}</button>
-                    <div className={css.historyMeta}>
-                      <span>{formatTime(entry.createdAt)}</span>
-                      {entry.scoreAbc === undefined ? null : <span>{tt('music.hasScore')}</span>}
-                      {(entry.generation ?? 1) > 1 ? <span>v{entry.generation}</span> : null}
-                    </div>
-                    <div className={css.historyActions}>
-                      {entry.audios[0] !== undefined ? <button type="button" className={css.smallButton} data-history-play="" onClick={() => { setSelectedId(entry.id); setAutoplayId(entry.id); setDrawerOpen(false) }}>{tt('music.player.play')}</button> : null}
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {history.length > 0 ? (
-                <div className={css.drawerFooter}>
-                  <button type="button" className={css.smallButton} onClick={() => { void clearHistory() }}>{tt('music.clear')}</button>
-                </div>
-              ) : null}
-            </div>
-          </>
-        ) : null}
       </section>
     </div>
   )

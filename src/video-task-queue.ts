@@ -460,6 +460,9 @@ export class VideoTaskQueue {
     delete request.images
     delete request.firstFrame
     delete request.lastFrame
+    // An upscale source clip is as large as a base64 frame; the panel already
+    // holds it while the row is live, so the poll payload must not carry it.
+    delete request.sourceVideo
     // The plan rides the summary so the panel can show what the reasoning step
     // decided while the render is still running. It is small (a few strings)
     // and it is the whole point of the feature: an invisible plan cannot be

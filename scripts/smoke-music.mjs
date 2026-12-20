@@ -18,6 +18,19 @@ const results = []
 const check = createCheckHarness({ results })
 const MP3 = Buffer.from('4944330300000000000f0000000000000000', 'hex')
 
+/** A tiny PCM WAV with a real RIFF header, for the flash duration fallback. */
+function pcmWav(seconds = 1.5) {
+  const sampleRate = 48000
+  const channels = 2
+  const dataSize = Math.round(seconds * sampleRate) * channels * 2
+  const bytes = Buffer.alloc(44 + dataSize)
+  bytes.write('RIFF', 0, 'ascii'); bytes.writeUInt32LE(36 + dataSize, 4); bytes.write('WAVE', 8, 'ascii')
+  bytes.write('fmt ', 12, 'ascii'); bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(channels, 22)
+  bytes.writeUInt32LE(sampleRate, 24); bytes.writeUInt32LE(sampleRate * channels * 2, 28); bytes.writeUInt16LE(channels * 2, 32); bytes.writeUInt16LE(16, 34)
+  bytes.write('data', 36, 'ascii'); bytes.writeUInt32LE(dataSize, 32 + 8)
+  return bytes
+}
+
 function startUpstream() {
   const state = { submits: [], polls: [], downloads: [], script: null }
   const server = createServer((req, res) => {
@@ -94,6 +107,19 @@ await check('M1 hidden routing picks one engine by intent and price, with no sil
   assert.equal(host.validateMusicIntent({ play: 'song', tier: 'standard', prompt: 'x', lyrics: 'la', instrumental: true })?.includes('不能同时携带歌词'), true)
   assert.equal(host.validateMusicIntent({ play: 'song', tier: 'master', prompt: 'x', lyrics: 'la', bpm: 120 })?.includes('BPM'), true)
   assert.equal(host.validateMusicIntent({ play: 'song', tier: 'master', prompt: 'x', lyrics: 'la', durationSeconds: 60, durationMode: 'exact' })?.includes('精确时长'), true)
+  const flash = host.routeMusic({ play: 'song', tier: 'flash', prompt: 'indie pop', lyrics: '[Verse]\nhello' })
+  assert.equal(flash.model, 'ace-music-flash')
+  assert.equal(flash.priceCny, 0.3)
+  assert.equal(flash.precise, false)
+  const flashInstrumental = host.routeMusic({ play: 'song', tier: 'flash', prompt: 'lofi piano', instrumental: true })
+  assert.equal(flashInstrumental.model, 'ace-music-flash', 'flash accepts the song-mode instrumental option')
+  assert.equal(host.validateMusicIntent({ play: 'song', tier: 'flash', prompt: 'x', lyrics: 'la', durationSeconds: 30, durationMode: 'exact' })?.includes('精确时长'), true)
+  assert.equal(host.validateMusicIntent({ play: 'song', tier: 'flash', prompt: 'x', lyrics: 'la', bpm: 120 })?.includes('BPM'), true)
+  assert.equal(host.validateMusicIntent({ play: 'song', tier: 'flash', prompt: 'x', lyrics: 'la', durationSeconds: 29 })?.includes('30'), true)
+  const flashBackup = host.alternateMusicRequest({ play: 'song', tier: 'flash', prompt: 'indie pop', lyrics: '[Verse]\nhello', durationSeconds: 60, durationMode: 'flexible' })
+  assert.equal(flashBackup.upstream, 'music2')
+  assert.equal(flashBackup.priceCny, 0.12)
+  assert.equal(flashBackup.durationSeconds, undefined, 'the cheaper fallback strips a target the scored route cannot honour')
   const original = { play: 'song', tier: 'standard', prompt: 'lofi', lyrics: '[Verse]\nla' }
   const backup = host.alternateMusicRequest(original)
   assert.equal(backup.upstream, 'ace-step')
@@ -105,7 +131,7 @@ await check('M1 hidden routing picks one engine by intent and price, with no sil
   assert.equal(host.alternateMusicRequest({ ...original, vocalLanguage: 'ja', upstream: 'ace-step' }).vocalLanguage, 'ja', 'the scored fallback keeps the requested vocal language')
 })
 
-await check('M2 provider bodies isolate the three inverted music contracts', async () => {
+await check('M2 provider bodies isolate the four inverted music contracts', async () => {
   const standard = host.musicTaskBody({ play: 'song', tier: 'standard', prompt: 'indie pop', lyrics: '[Verse]\n歌词' }, host.routeMusic({ play: 'song', tier: 'standard', prompt: 'indie pop', lyrics: 'x' }))
   assert.equal(standard.model, 'music2')
   assert.equal(standard.prompt, 'indie pop')
@@ -152,6 +178,20 @@ await check('M2 provider bodies isolate the three inverted music contracts', asy
   assert.equal(master.model, 'minimax-music3')
   assert.equal(master.prompt, '[Verse]\nhello', 'music3 lyrics belong in the top-level prompt')
   assert.equal(master.metadata.instructions, 'cinematic pop', 'music3 style belongs in metadata.instructions')
+  const flashRequest = { play: 'song', tier: 'flash', prompt: 'indie pop', lyrics: '[Verse]\nhello', durationSeconds: 60, durationMode: 'flexible', seed: 42 }
+  const flash = host.musicTaskBody(flashRequest, host.routeMusic(flashRequest))
+  assert.equal(flash.model, 'ace-music-flash')
+  assert.equal(flash.prompt, '[Verse]\nhello', 'flash receives lyrics in the prompt, like music3')
+  assert.equal(flash.metadata.instructions, 'indie pop', 'flash style caption belongs in metadata.instructions')
+  assert.equal(flash.metadata.task_type, 't2m')
+  assert.equal(flash.metadata.audio_duration, 60)
+  assert.equal(flash.metadata.seed, 42)
+  assert.equal(flash.metadata.is_instrumental, undefined)
+  const flashInstrumentalRequest = { play: 'song', tier: 'flash', prompt: 'lofi piano', instrumental: true }
+  const flashInstrumental = host.musicTaskBody(flashInstrumentalRequest, host.routeMusic(flashInstrumentalRequest))
+  assert.equal(flashInstrumental.model, 'ace-music-flash')
+  assert.equal(flashInstrumental.prompt, '[Instrumental]', 'the gateway requires a non-empty prompt even for instrumental')
+  assert.equal(flashInstrumental.metadata.is_instrumental, true)
 })
 
 await check('M3 the engine submits, polls, downloads and preserves score metadata', async () => {
@@ -174,6 +214,58 @@ await check('M3 the engine submits, polls, downloads and preserves score metadat
     assert.equal(upstream.state.downloads.length, 1)
   } finally {
     await upstream.close()
+  }
+})
+
+await check('M3b ace-music-flash submits its caption/lyrics contract and reads a WAV result length', async () => {
+  const wav = pcmWav(1.5)
+  let submitted
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (req.method === 'POST' && url.pathname === '/v1/videos') {
+      const chunks = []
+      req.on('data', chunk => chunks.push(chunk))
+      req.on('end', () => {
+        submitted = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ id: 'flash-wav-1', status: 'queued' }))
+      })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/videos/flash-wav-1') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        id: 'flash-wav-1', status: 'completed',
+        metadata: { url: `http://127.0.0.1:${server.address().port}/flash.wav` },
+      }))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/flash.wav') {
+      res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(wav.length) })
+      res.end(wav)
+      return
+    }
+    res.writeHead(404, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ error: 'not found' }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const request = { play: 'song', tier: 'flash', prompt: 'indie pop', lyrics: '[Verse]\nhello', durationSeconds: 60, durationMode: 'flexible', seed: 7 }
+    const result = await host.generateMusic(
+      { apiUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'sk-music', channelName: 'FlashSmoke' },
+      request,
+      new AbortController().signal,
+    )
+    assert.equal(submitted.model, 'ace-music-flash')
+    assert.equal(submitted.prompt, '[Verse]\nhello')
+    assert.equal(submitted.metadata.instructions, 'indie pop')
+    assert.equal(submitted.metadata.audio_duration, 60)
+    assert.equal(submitted.metadata.seed, 7)
+    assert.equal(result.audios[0].mime, 'audio/wav')
+    assert.ok(Math.abs((result.audios[0].duration ?? 0) - 1.5) < 0.01, 'the WAV header supplies the real length when the gateway returns no duration')
+    assert.ok(Math.abs((result.durationSeconds ?? 0) - 1.5) < 0.01)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
   }
 })
 
@@ -708,6 +800,28 @@ await check('M11 a video score is measured before it is queued, and refuses for 
     await upstream.close()
     await host.clearMusicHistory()
   }
+})
+
+await check('M11b the real submit route accepts the fast-song tier and attaches its price', async () => {
+  let captured
+  const runtime = {
+    musicQueue: {
+      submit: (request) => {
+        captured = request
+        return { id: 'flash-route-task', request, status: 'queued', createdAt: 1 }
+      },
+    },
+  }
+  const routes = host.makeRoutes({
+    settings: { describe: () => [], mutate: async () => {}, writable: true },
+    resolveChannels: () => ({ channels: [{ id: 'default', preset: '', name: 'MusicChannel', apiUrl: 'https://example.test/v1', apiKey: 'sk-test', apiUrlFull: false, models: [], videoModels: [] }], defaultChannelId: 'default' }),
+    runtime,
+  })
+  const result = await postRoute(routes, MUSIC_SUBMIT, { play: 'song', tier: 'flash', prompt: 'indie pop', lyrics: '[Verse]\nhello' })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(captured.tier, 'flash', 'the route must preserve the flash tier instead of folding it into standard')
+  assert.equal(captured.priceCny, 0.3)
+  assert.equal(captured.play, 'song')
 })
 
 await check('M12 a 200 that is really a web page is refused, not stored as music', async () => {

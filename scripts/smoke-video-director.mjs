@@ -342,7 +342,7 @@ await check('D6b a plan is clamped to what the model family actually accepts', a
   // comemoe only takes 16:9 / 9:16 / 1:1 and never 4:3: a planner proposing a
   // frame the provider rejects must be overruled, not forwarded.
   const upstream = await startUpstream()
-  // h3-v2 是仅存的一个收窄了参数表的族：分辨率只有 768P 一档，画幅只认文档列的六个值。
+  // h3-v2 是仅存的一个收窄了参数表的族：分辨率只有 768P/2K，画幅只认文档列的六个值。
   // 规划提出的档位/画幅若不在族里，必须被驳回，而不是原样发给网关换一个 400。
   const chat = chatStub(JSON.stringify({
     ...JSON.parse(GOOD_PLAN),
@@ -365,7 +365,7 @@ await check('D6b a plan is clamped to what the model family actually accepts', a
     assert.equal(result.plan?.params.resolution, '768P', 'a resolution tier the family does not list is refused')
     const sent = upstream.state.submits[0]
     assert.equal(sent.metadata?.ratio, '16:9', 'the gateway receives the frame the family accepts')
-    assert.equal(sent.metadata?.resolution, '768P', 'the gateway receives the only tier the family has')
+    assert.equal(sent.metadata?.resolution, '768P', 'the gateway receives a tier the family supports')
   } finally {
     await upstream.close()
   }

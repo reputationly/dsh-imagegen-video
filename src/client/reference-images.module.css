@@ -8,6 +8,7 @@
   --reference-scrim-ink: var(--dsw-static-neutral-00, #ffffff);
 }
 .root:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 4px; border-radius: var(--dsw-radius-sm); }
+.root[data-drag-over='true'] { outline: 2px dashed var(--dsw-alias-brand-primary); outline-offset: 6px; border-radius: var(--dsw-radius-md); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent); }
 .header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; }
 .header strong { font-weight: 600; }
 .count { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
@@ -23,8 +24,10 @@
 .add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-secondary); background: transparent; font: inherit; font-size: 10px; cursor: pointer; }
 .add:hover, .empty:hover { background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-label-tertiary); }
 .empty { display: flex; width: 100%; min-height: 90px; gap: 8px; align-items: center; justify-content: center; flex-direction: column; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer; }
-.hint, .limits, .notice { margin: 9px 0 0; font-size: 10px; line-height: 1.6; color: var(--dsw-alias-label-tertiary); }
+.hint, .limits, .notice, .historyHint { margin: 9px 0 0; font-size: 10px; line-height: 1.6; color: var(--dsw-alias-label-tertiary); }
 .limits { margin-top: 3px; }
+.historyHint { margin-top: 3px; }
+.root[data-drag-over='true'] .historyHint { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .notice { color: var(--dsw-alias-label-secondary); border-left: 2px solid var(--dsw-alias-border-l2); padding-left: 8px; }
 .file { display: none; }
 .overlay, .overlay * { box-sizing: border-box; }

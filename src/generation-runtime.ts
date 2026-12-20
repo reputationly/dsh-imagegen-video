@@ -560,7 +560,7 @@ export class ImageGenerationRuntime {
     // passed through untouched (the historical behaviour).
     let plan: VideoDirectorPlan | undefined
     let effective: VideoGenerateRequest = { ...request, upstream }
-    if (request.plan === true) {
+    if (request.plan === true && request.mode !== 'upscale') {
       // A plan the caller already previewed is REUSED rather than re-planned:
       // the chat model is not deterministic, so re-planning would submit a
       // different prompt from the one the user just approved. The previewed
@@ -823,6 +823,15 @@ export class ImageGenerationRuntime {
       request,
       { signal },
     )
+    // A layered decomposition returns the recomposed page first, then the
+    // transparent layers in model order. Label them once, host-side, so the
+    // result board, history preview and downloads all agree on what each file is.
+    const images = request.workflow === 'layers'
+      ? result.images.map((image, index) => ({
+          ...image,
+          label: index === 0 ? '合成图' : `图层 ${index}`,
+        }))
+      : result.images
     try {
       // Same contract as the code path: the id must exist before the append so
       // the caller can echo it back as `embedId` and resolve the written files.
@@ -840,13 +849,15 @@ export class ImageGenerationRuntime {
         ...request.outputFormat === undefined ? {} : { outputFormat: request.outputFormat },
         ...request.frameCount === undefined ? {} : { frameCount: request.frameCount },
         ...request.frameDurationMs === undefined ? {} : { frameDurationMs: request.frameDurationMs },
-        images: result.images,
+        images,
         ...request.refName === undefined ? {} : { refName: request.refName },
         ...request.channelId === undefined ? {} : { channelId: request.channelId },
         ...request.channel === undefined ? {} : { channel: request.channel },
         ...request.comparisonId === undefined ? {} : { comparisonId: request.comparisonId },
         ...request.comparisonModels === undefined ? {} : { comparisonModels: request.comparisonModels },
         ...request.workflow === undefined ? {} : { workflow: request.workflow },
+        ...request.layers === undefined ? {} : { layers: request.layers },
+        ...request.promptExtend === undefined ? {} : { promptExtend: request.promptExtend },
         ...request.projectId === undefined ? {} : { projectId: request.projectId },
         ...request.projectName === undefined ? {} : { projectName: request.projectName },
         ...request.slotKey === undefined ? {} : { slotKey: request.slotKey },
@@ -855,6 +866,7 @@ export class ImageGenerationRuntime {
       })
       return {
         ...result,
+        images,
         ...history.some(entry => entry.id === entryId) ? { embedId: entryId } : {},
         history,
       }

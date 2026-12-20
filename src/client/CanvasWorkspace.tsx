@@ -438,6 +438,17 @@ type ContextMenuState = CanvasContextMenuTarget
 
 type ProjectSummary = Awaited<ReturnType<ImageGenApi['canvasList']>>[number]
 
+/** One pending audio→video mix launched by dropping audio on a video card. */
+type AudioMixSource =
+  | { kind: 'take'; takeId: string; title?: string }
+  | { kind: 'asset'; assetId: string; title?: string }
+  | { kind: 'music'; musicEntryId: string; title?: string }
+interface AudioMixRequest {
+  source: AudioMixSource
+  targetNodeId: string
+  screen: { x: number; y: number }
+}
+
 /**
  * `target.closest(selector)` without an `instanceof` check.
  *
@@ -861,6 +872,9 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
   const [marquee, setMarquee] = useState<MarqueeState | null>(null)
   const [connecting, setConnecting] = useState<ConnectState | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  /** Audio dropped on a video card asks "keep original or replace" before mixing. */
+  const [audioMixRequest, setAudioMixRequest] = useState<AudioMixRequest | null>(null)
+  const [audioMixBusy, setAudioMixBusy] = useState(false)
   const [createMenu, setCreateMenu] = useState<{ screen: Point; world: Point } | null>(null)
   const [nodeAddMenu, setNodeAddMenu] = useState<{ nodeId: string; nodeType: CanvasNode['type']; screen: Point } | null>(null)
   const [minimapOpen, setMinimapOpen] = useState(true)
@@ -6572,6 +6586,48 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
    *  pointer, one node per file. */
   const onDrop = useCallback((event: React.DragEvent<HTMLDivElement>): void => {
     event.preventDefault()
+    const mediaPayload = event.dataTransfer?.getData?.('application/x-dsh-imagegen-media') ?? ''
+    if (mediaPayload !== '') {
+      let parsed: { kind?: unknown; id?: unknown; candidate?: unknown; assetId?: unknown; title?: unknown } | undefined
+      try { parsed = JSON.parse(mediaPayload) as typeof parsed } catch { /* handled below */ }
+      const source = parsed?.kind === 'voice' && typeof parsed.id === 'string' && parsed.id !== ''
+        ? { kind: 'take' as const, takeId: `${parsed.id}:${typeof parsed.candidate === 'number' && Number.isFinite(parsed.candidate) ? parsed.candidate : 1}`, ...typeof parsed.title === 'string' ? { title: parsed.title } : {} }
+        : parsed?.kind === 'music' && typeof parsed.id === 'string' && parsed.id !== ''
+          ? { kind: 'music' as const, musicEntryId: parsed.id, ...typeof parsed.title === 'string' ? { title: parsed.title } : {} }
+          : parsed?.kind === 'audio-node' && typeof parsed.assetId === 'string' && parsed.assetId !== ''
+            ? { kind: 'asset' as const, assetId: parsed.assetId, ...typeof parsed.title === 'string' ? { title: parsed.title } : {} }
+            : undefined
+      const targetNode = (() => {
+        const targetId = closestOf(event.target, '[data-node-id]')?.getAttribute('data-node-id') ?? ''
+        return document?.nodes.find(node => node.id === targetId)
+      })()
+      const targetVideo = targetNode?.type === 'video' ? videoOf(targetNode) : undefined
+      if (source !== undefined && targetNode !== undefined && targetVideo !== undefined && targetVideo.url !== '') {
+        setAudioMixRequest({ source, targetNodeId: targetNode.id, screen: { x: event.clientX, y: event.clientY } })
+        setContextMenu(null)
+        setCreateMenu(null)
+        setNodeAddMenu(null)
+        return
+      }
+      if (source?.kind === 'asset') {
+        setNotice(tt('canvas.audioMixNoVideo'))
+        return
+      }
+      if (source !== undefined) {
+        const world = screenToWorld(event.clientX, event.clientY)
+        const importing = source.kind === 'take'
+          ? api.voiceCanvasImport(source.takeId)
+          : source.kind === 'music'
+            ? api.musicCanvasImport(source.musicEntryId)
+            : Promise.resolve(undefined)
+        void importing
+          .then(asset => { if (asset !== undefined) placeNewNode(createFileNode(asset, world)) })
+          .catch(caught => { setError(errorMessage(caught)) })
+        return
+      }
+      setError(tt('canvas.audioMixUnsupported'))
+      return
+    }
     const dropped = [...(event.dataTransfer.files ?? [])]
     if (dropped.length === 0) return
     const world = screenToWorld(event.clientX, event.clientY)
@@ -6612,7 +6668,47 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
       cascade += 1
       void uploadCanvasFile(file, null, point).then(() => undefined)
     }
-  }, [addAssets, api, screenToWorld, uploadCanvasFile])
+  }, [addAssets, api, createFileNode, document, placeNewNode, screenToWorld, uploadCanvasFile])
+
+  /** Confirm the audio→video mix mode and place the rendered clip as a new node. */
+  const submitCanvasAudioMix = useCallback(async (mode: 'mix' | 'replace'): Promise<void> => {
+    const request = audioMixRequest
+    if (request === null || audioMixBusy) return
+    const targetNode = document?.nodes.find(node => node.id === request.targetNodeId)
+    const targetVideo = targetNode?.type === 'video' ? videoOf(targetNode) : undefined
+    if (targetNode === undefined || targetVideo === undefined || targetVideo.url === '') {
+      setError(tt('canvas.audioMixTargetGone'))
+      setAudioMixRequest(null)
+      return
+    }
+    setAudioMixBusy(true)
+    try {
+      const video = {
+        url: targetVideo.url,
+        mime: targetVideo.mime,
+        ...targetVideo.duration === undefined ? {} : { durationSeconds: targetVideo.duration },
+        title: targetNode.title,
+        ...document?.id === undefined ? {} : { canvasId: document.id },
+      }
+      const source = request.source
+      const result = source.kind === 'take'
+        ? await api.voiceMixVideo(source.takeId, mode, video)
+        : source.kind === 'asset'
+          ? await api.voiceMixVideoAsset(source.assetId, mode, video)
+          : await (async () => {
+              const asset = await api.musicCanvasImport(source.musicEntryId)
+              return await api.voiceMixVideoAsset(asset.assetId, mode, video)
+            })()
+      addClipNode({ ...result.video, title: tt('canvas.audioMixResult') })
+      onClipStored?.()
+      setAudioMixRequest(null)
+      setNotice(tt('canvas.audioMixDone'))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setAudioMixBusy(false)
+    }
+  }, [addClipNode, api, audioMixBusy, audioMixRequest, document, onClipStored])
 
   // ------------------------------------------------------------ projects
 
@@ -8292,6 +8388,19 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
 
     {renderComposer()}
     {renderContextMenu()}
+    {audioMixRequest !== null ? <div
+      className={css.contextMenu}
+      style={{ left: audioMixRequest.screen.x, top: audioMixRequest.screen.y }}
+      data-canvas-no-zoom=""
+      data-canvas-audio-mix=""
+      role="dialog"
+      aria-label={tt('canvas.audioMixTitle')}
+    >
+      <div className={css.contextMenuNote}>{tt('canvas.audioMixTitle')}</div>
+      <button type="button" data-mix-mode="mix" disabled={audioMixBusy} onClick={() => { void submitCanvasAudioMix('mix') }}>{tt('canvas.audioMixKeep')}</button>
+      <button type="button" data-mix-mode="replace" disabled={audioMixBusy} onClick={() => { void submitCanvasAudioMix('replace') }}>{tt('canvas.audioMixReplace')}</button>
+      <button type="button" disabled={audioMixBusy} onClick={() => setAudioMixRequest(null)}>{tt('media.picker.close')}</button>
+    </div> : null}
     {filePreviewNode !== undefined ? <CanvasFileOverlay
       api={api}
       asset={filePreviewNode.asset}
@@ -8510,4 +8619,3 @@ export function CanvasWorkspace(props: CanvasWorkspaceProps): React.JSX.Element 
     /> : null}
   </section>
 }
-

@@ -16,10 +16,12 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ImageGenApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
+import type { ImageGenKey } from './locales.ts'
 import { openImageGenConfig, REFINE_IMAGES_EVENT, SHOW_GALLERY_EVENT, takeGalleryRequest, takeRefineRequest } from './config-entry.tsx'
+import { onTablistKeyDown, tabIndexFor } from './tablist.ts'
 import { TemplateLibrary } from './TemplateLibrary.tsx'
 import { ReferenceImages } from './ReferenceImages.tsx'
-import { useEditReferences, EDIT_REFERENCE_LIMIT } from './reference-images.ts'
+import { useEditReferences, EDIT_REFERENCE_LIMIT, HISTORY_IMAGE_DRAG_MIME, type HistoryImageDragPayload } from './reference-images.ts'
 import { ModuleTabs } from './ModuleTabs.tsx'
 import { InspirationGallery } from './InspirationGallery.tsx'
 import { CanvasWorkspace } from './CanvasWorkspace.tsx'
@@ -34,11 +36,12 @@ import { GatewayStatus, gatewayCopyKey } from './gateway-status.tsx'
 import { SignalsButton, SignalsPanel } from './SignalsPanel.tsx'
 import { GenerationLoading } from './GenerationLoading.tsx'
 import { useImageGenLanguageTick } from './use-language.ts'
-import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, ProductSetDraft, ProductSetSlot, VideoHistoryEntry, VideoTaskSummary, MusicVideoTarget } from '../protocol.ts'
+import type { CanvasSummary, EcommerceRefRole, GatewayCatalogSnapshot, GenerateMode, GenerateRequest, GeneratedImage, GenerationTask, GenerationTaskStatus, GenerationTaskSummary, HistoryEntry, HistoryImageRef, MusicHistoryEntry, ProductSetDraft, ProductSetSlot, SpeechHistoryEntry, VideoHistoryEntry, VideoTaskSummary, MusicVideoTarget } from '../protocol.ts'
 import { AGENT_IMAGE_API } from '../protocol.ts'
 import type { ImageGenConfig, ImageGenScope, ImageModelGroup } from './settings-scope.ts'
 import { imageModelOptions, videoModelOptions } from './settings-scope.ts'
 import { gatewayChannel, gatewayDefaultAlias, gatewayUpstreamId } from './gateway-models.ts'
+import { DESIGN_MODEL_ID, LAYER_MODEL_ID, isLayerOnlyModel } from '../image-extra-models.ts'
 import { VideoPanel } from './VideoPanel.tsx'
 import { MusicPanel } from './MusicPanel.tsx'
 import { VoicePanel } from './VoicePanel.tsx'
@@ -710,10 +713,23 @@ function autoGrowPrompt(node: HTMLTextAreaElement): void {
 }
 
 /** Studio tabs: the generation modes plus the gallery view and video. */
-type PanelTab = GenerateMode | 'video' | 'gallery'
+type PanelTab = GenerateMode | 'exact' | 'layers' | 'video' | 'gallery'
 
 /** The generation sub-modes shown in the mode row, in arrow-key order. */
-const MODE_TABS = ['text', 'edit', 'video'] as const satisfies readonly PanelTab[]
+const MODE_TABS = ['text', 'edit', 'exact', 'layers'] as const satisfies readonly PanelTab[]
+const MODE_LABEL_KEYS = {
+  text: 'mode.text',
+  edit: 'mode.edit',
+  exact: 'mode.exact',
+  layers: 'mode.layers',
+} as const satisfies Record<(typeof MODE_TABS)[number], ImageGenKey>
+
+/** The primary shelf: one entry per modality, plus the two cross-modal surfaces. */
+const PRIMARY_NAV_KEYS = ['image', 'video', 'music', 'voice', 'canvas', 'assets'] as const
+type PrimaryNavKey = (typeof PRIMARY_NAV_KEYS)[number]
+
+/** Every workspace that belongs to the 生图 shelf (normal also hosts its mode tabs). */
+const IMAGE_WORKSPACES = ['normal', 'ecommerce', 'ppt', 'replica', 'outfit', 'promo', 'aplus'] as const
 
 /** Top-level workspaces inside the panel. 'normal' is the classic studio;
  *  more task-oriented modes (prototype, …) can join alongside 'ecommerce'. */
@@ -813,9 +829,11 @@ function resultSurfaceOf(view: BoardView, clip: VideoHistoryEntry | null): Resul
  */
 interface UnifiedHistoryRow {
   key: string
-  kind: 'image' | 'video' | 'canvas'
+  kind: 'image' | 'video' | 'music' | 'voice' | 'canvas'
   createdAt: number
   prompt: string
+  /** Extra text the sidebar search reads: voice scripts, music lyrics, roles. */
+  searchText?: string
   /** Model names shown in the row's meta line. */
   models: string[]
   /** Thumbnail / preview URL, when one exists. */
@@ -826,6 +844,10 @@ interface UnifiedHistoryRow {
   group?: HistoryGroup
   /** The backing clip entry (video rows only). */
   entry?: VideoHistoryEntry
+  /** The backing music entry (music rows only). */
+  music?: MusicHistoryEntry
+  /** The backing speech entry (voice rows only). */
+  voice?: SpeechHistoryEntry
   /**
    * The saved canvas (canvas rows only).
    *
@@ -868,6 +890,10 @@ function imageRowOf(group: HistoryGroup): UnifiedHistoryRow {
     ? tt('compare.title')
     : entry.workflow === 'ecommerce'
       ? `${tt('ecommerce.short')}${entry.projectName !== undefined && entry.projectName !== '' ? ` · ${entry.projectName}` : ''}`
+      : entry.workflow === 'design'
+        ? tt('mode.exact')
+        : entry.workflow === 'layers'
+          ? tt('mode.layers')
       : tt(`mode.${entry.mode === 'edit' ? 'edit' : 'text'}` as const)
   return {
     key: group.key,
@@ -879,6 +905,18 @@ function imageRowOf(group: HistoryGroup): UnifiedHistoryRow {
     meta: `${entry.outputFormat === 'gif' ? 'GIF · ' : ''}${kindLabel} · ${imageCount} ${tt('history.images')}`,
     group,
   }
+}
+
+/** The first image is exactly the row's thumbnail, so dragging "the row" and
+ *  dropping it into the reference area always means the picture the user saw. */
+function historyImageDragOf(row: UnifiedHistoryRow): HistoryImageDragPayload | undefined {
+  if (row.kind !== 'image') return undefined
+  const entry = row.group?.entries[0]
+  const image = entry?.images[0]
+  if (entry === undefined || image === undefined) return undefined
+  const label = (entry.prompt ?? '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
+  const extension = image.mime === 'image/jpeg' ? 'jpg' : image.mime === 'image/webp' ? 'webp' : image.mime === 'image/gif' ? 'gif' : 'png'
+  return { url: image.url, mime: image.mime, name: `${label === '' ? entry.id : label}.${extension}` }
 }
 
 /** Adapt one saved canvas into a sidebar row. */
@@ -897,6 +935,66 @@ function canvasRowOf(summary: CanvasSummary): UnifiedHistoryRow {
     ...summary.thumb === undefined || summary.thumb === '' ? {} : { thumbUrl: summary.thumb },
     meta: `${tt('history.canvasKind')} · ${tt('history.canvasNodes', { count: summary.nodeCount })}`,
     canvas: summary,
+  }
+}
+
+/** A compact 0:08-style duration for audio history rows. */
+function formatAudioDuration(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return ''
+  const whole = Math.round(seconds)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+function voicePurposeKey(purpose: SpeechHistoryEntry['purpose']): ImageGenKey {
+  if (purpose === 'drama-final') return 'voice.kind.dramaFinal'
+  if (purpose === 'speech-bgm') return 'voice.kind.bgm'
+  if (purpose === 'design') return 'voice.kind.design'
+  if (purpose === 'clone-test') return 'voice.kind.cloneTest'
+  if (purpose === 'drama-line') return 'voice.kind.dramaLine'
+  return 'voice.kind.speak'
+}
+
+function musicPlayKey(play: MusicHistoryEntry['play']): ImageGenKey {
+  if (play === 'instrumental') return 'music.mode.instrumental'
+  if (play === 'cover') return 'music.mode.cover'
+  if (play === 'score') return 'music.mode.score'
+  if (play === 'video-bgm') return 'music.mode.videoBgm'
+  return 'music.mode.song'
+}
+
+/** Adapt one music-history entry into a sidebar row. */
+function musicRowOf(entry: MusicHistoryEntry): UnifiedHistoryRow {
+  // Prefer the length measured from the audio itself: ace-music-flash treats
+  // the request's durationSeconds as a target and may deliver a different length.
+  const duration = formatAudioDuration(entry.audios[0]?.duration ?? entry.durationSeconds)
+  return {
+    key: `music:${entry.id}`,
+    kind: 'music',
+    createdAt: entry.createdAt,
+    prompt: entry.title || entry.prompt,
+    searchText: [entry.prompt, entry.lyrics ?? ''].join(' '),
+    models: entry.model === undefined ? [] : [entry.model],
+    meta: [tt(musicPlayKey(entry.play)), duration].filter(part => part !== '').join(' · '),
+    music: entry,
+  }
+}
+
+/** Adapt one speech-history entry into a sidebar row; its candidates stay inside. */
+function voiceRowOf(entry: SpeechHistoryEntry): UnifiedHistoryRow {
+  const duration = formatAudioDuration(entry.audios[0]?.duration)
+  return {
+    key: `voice:${entry.id}`,
+    kind: 'voice',
+    createdAt: entry.createdAt,
+    prompt: entry.title || entry.text,
+    searchText: [entry.text, entry.role ?? '', entry.voiceName ?? ''].join(' '),
+    models: [entry.model],
+    meta: [
+      tt(voicePurposeKey(entry.purpose)),
+      entry.audios.length > 1 ? tt('history.voiceCandidates', { count: entry.audios.length }) : '',
+      duration,
+    ].filter(part => part !== '').join(' · '),
+    voice: entry,
   }
 }
 
@@ -1065,6 +1163,8 @@ export function ImageGenPanel(props: {
 
   const [tab, setTab] = useState<PanelTab>(() => takeGalleryRequest() ? 'gallery' : 'text')
   const [workspace, setWorkspace] = useState<PanelWorkspace>('normal')
+  /** Remember which 生图 playbook the user was in while they visit another modality. */
+  const lastImageContextRef = useRef<{ workspace: PanelWorkspace; tab: PanelTab }>({ workspace: 'normal', tab: 'text' })
   const [canvasImportRequest, setCanvasImportRequest] = useState<CanvasImportRequest | undefined>()
   /**
    * The clip a 「配乐」 click is about, handed to the music workspace once.
@@ -1137,6 +1237,11 @@ export function ImageGenPanel(props: {
     setWorkspace('music')
   }, [])
   const [prompt, setPrompt] = useState('')
+  /** Exact-design tab: the editable Figma-style JSON consumed by Design 2. */
+  const [designLayout, setDesignLayout] = useState('')
+  const [designEnhancing, setDesignEnhancing] = useState(false)
+  /** Layers tab: how many RGBA layers the decomposition should return. */
+  const [layerCount, setLayerCount] = useState(4)
   const [size, setSize] = useState<string>('auto')
   const [quality, setQuality] = useState<string>('auto')
   const [count, setCount] = useState(1)
@@ -1167,8 +1272,8 @@ export function ImageGenPanel(props: {
   /** Session-only edit references: the first one is the primary `image`, the
    *  rest travel as `images` (see GenerateRequest). Declared after `setError`
    *  because the hook reports validation warnings through it. */
-  const editReferenceCapacity = EDIT_REFERENCE_LIMIT
-  const refs = useEditReferences(setError, { limit: editReferenceCapacity })
+  const editReferenceUploadLimit = EDIT_REFERENCE_LIMIT
+  const refs = useEditReferences(setError, { limit: editReferenceUploadLimit })
   // 对话图片卡片「拿去精修」：进图生图页，那几张图替换掉原有参考图。
   useEffect(() => {
     const onRefine = (): void => {
@@ -1249,6 +1354,20 @@ export function ImageGenPanel(props: {
    * from their own store — nothing is copied into the image/video history.
    */
   const [canvasSummaries, setCanvasSummaries] = useState<CanvasSummary[]>([])
+  /**
+   * Music and speech histories are read by the same sidebar as images, clips
+   * and canvases. Their panels still own the full entry for playback editing;
+   * these copies exist so the unified list can show and search every kind.
+   */
+  const [musicHistory, setMusicHistory] = useState<MusicHistoryEntry[]>([])
+  const [speechHistory, setSpeechHistory] = useState<SpeechHistoryEntry[]>([])
+  const [musicSelectedId, setMusicSelectedId] = useState<string | null>(null)
+  const [voiceSelectedId, setVoiceSelectedId] = useState<string | null>(null)
+  /** One-shot "open this entry" requests carried into the music/voice panels. */
+  const [musicFocusId, setMusicFocusId] = useState<string | undefined>()
+  const [voiceFocusId, setVoiceFocusId] = useState<string | undefined>()
+  /** Bumped after a delete from the unified rail so the owning panel reloads. */
+  const [audioHistorySyncToken, setAudioHistorySyncToken] = useState(0)
   /** A canvas row was clicked: open that document in the canvas workspace. */
   const [openCanvasId, setOpenCanvasId] = useState<string | undefined>()
   const [historyQuery, setHistoryQuery] = useState('')
@@ -1257,7 +1376,7 @@ export function ImageGenPanel(props: {
   /** 'all' | 'image' | 'video' | 'canvas' — clips, images and canvases share one
    *  list, so the only way to see just one kind used to be scrolling past the
    *  others. */
-  const [historyKindFilter, setHistoryKindFilter] = useState<'all' | 'image' | 'video' | 'canvas'>('all')
+  const [historyKindFilter, setHistoryKindFilter] = useState<'all' | 'image' | 'video' | 'music' | 'voice' | 'canvas'>('all')
   const [preview, setPreview] = useState<{ images: GeneratedImage[]; index: number; source?: GalleryImageSource } | null>(null)
   /** The gallery clip open in the full-screen player (images use `preview`). */
   const [galleryClip, setGalleryClip] = useState<HistoryEntry | null>(null)
@@ -1430,12 +1549,33 @@ export function ImageGenPanel(props: {
       window.setTimeout(() => { setConversationMessage(null) }, 2200)
     },
   })
-  const modeGroups: ImageModelGroup[] = tab === 'edit'
-    ? modelGroups
-        .map(group => ({ ...group, models: group.models.filter(candidate => describeModel(gatewayUpstreamId(gatewaySnapshot, candidate)).supportsEdit) }))
-        .filter(group => group.models.length > 0)
-    : modelGroups
+  /** Ordinary text/edit modes never offer the layers-only model. */
+  const ordinaryGroups = modelGroups
+    .map(group => ({ ...group, models: group.models.filter(candidate => !isLayerOnlyModel(gatewayUpstreamId(gatewaySnapshot, candidate))) }))
+    .filter(group => group.models.length > 0)
+  const onlyModelGroups = (modelId: string): ImageModelGroup[] => modelGroups
+    .map(group => ({ ...group, models: group.models.filter(candidate => gatewayUpstreamId(gatewaySnapshot, candidate) === modelId) }))
+    .filter(group => group.models.length > 0)
+  const modeGroups: ImageModelGroup[] = tab === 'exact' && workspace === 'normal'
+    ? onlyModelGroups(DESIGN_MODEL_ID)
+    : tab === 'layers' && workspace === 'normal'
+      ? onlyModelGroups(LAYER_MODEL_ID)
+      : tab === 'edit'
+        ? ordinaryGroups
+            .map(group => ({ ...group, models: group.models.filter(candidate => describeModel(gatewayUpstreamId(gatewaySnapshot, candidate)).supportsEdit) }))
+            .filter(group => group.models.length > 0)
+        : ordinaryGroups
   const modeModels = [...new Set(modeGroups.flatMap(group => group.models))]
+  const exactMode = workspace === 'normal' && tab === 'exact'
+  const layersMode = workspace === 'normal' && tab === 'layers'
+  /** Edit and layers both carry a reference image; layers is capped at one by its model. */
+  const referenceModes = tab === 'edit' || layersMode
+  /** Per-model reference cap from the model family. The uploader stays at the
+   *  host's five-image ceiling; a smaller model limit is enforced here and on submit. */
+  const editReferenceCapacity = Math.min(
+    EDIT_REFERENCE_LIMIT,
+    describeModel(gatewayUpstreamId(gatewaySnapshot, model)).maxReferences ?? EDIT_REFERENCE_LIMIT,
+  )
   /** GIF is a gpt-image-2.6 capability and a text-generation one: the upstream
    *  guide states /images/edits does not produce animated output. Compare mode
    *  hides it too — several models would mean mixed formats under one run. */
@@ -1453,9 +1593,30 @@ export function ImageGenPanel(props: {
   /** Current adapter's reference capacity. A one-image model with several
    *  thumbnails loaded would otherwise fail only at submit time, so the panel
    *  warns as soon as the mismatch exists. */
-  const editLimitNotice = tab === 'edit' && refs.images.length > editReferenceCapacity
+  const editLimitNotice = referenceModes && refs.images.length > editReferenceCapacity
     ? tt('edit.modelLimit', { count: editReferenceCapacity })
     : null
+
+  /** History drag (and the row's click fallback) joins the normal upload path:
+   *  fetch the stored image, make a File, then let `refs.add` apply type, byte,
+   *  count and read-failure handling exactly as it does for local files. */
+  const addHistoryImageReference = async (image: HistoryImageDragPayload): Promise<void> => {
+    if (workspace !== 'normal' || !referenceModes) return
+    if (refs.images.length >= editReferenceCapacity) {
+      setError(tt('edit.limitReached', { count: editReferenceCapacity }))
+      return
+    }
+    setError(null)
+    try {
+      const response = await fetch(image.url)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      const type = blob.type.startsWith('image/') ? blob.type : image.mime
+      refs.add([new File([blob], image.name, { type })])
+    } catch {
+      setError(tt('edit.historyDropFailed'))
+    }
+  }
   /** Same question for the product-set flow, where one role may carry up to
    *  MAX_ECOMMERCE_ASSETS pictures. The host forwards the role's whole asset
    *  list and transmits the primary image plus four extras, so the ceiling is
@@ -1658,10 +1819,12 @@ export function ImageGenPanel(props: {
     // 同一行复用，表现就是「删了一条，列表里那条还在」。列表是只读投影，
     // 在这里收一次口没有任何副作用。
     const videoRows = [...new Map(ownVideos.map(entry => [entry.id, entry])).values()].map(videoRowOf)
+    const musicRows = musicHistory.map(musicRowOf)
+    const voiceRows = speechHistory.map(voiceRowOf)
     const canvasRows = canvasSummaries.map(canvasRowOf)
     const matches = (row: UnifiedHistoryRow, extra: string): boolean => {
       if (historyKindFilter !== 'all' && row.kind !== historyKindFilter) return false
-      if (query !== '' && !`${row.prompt} ${row.models.join(' ')}`.toLocaleLowerCase().includes(query)) return false
+      if (query !== '' && !`${row.prompt} ${row.searchText ?? ''} ${row.models.join(' ')}`.toLocaleLowerCase().includes(query)) return false
       if (historyModelFilter !== 'all' && !row.models.includes(historyModelFilter)) return false
       if (historyRatioFilter !== 'all' && extra !== historyRatioFilter) return false
       return true
@@ -1673,9 +1836,11 @@ export function ImageGenPanel(props: {
     return mergeNewestFirst<UnifiedHistoryRow>([
       imageRows.filter(row => matches(row, normalizeSize(row.group!.entries[0]!.size))),
       videoRows.filter(row => matches(row, row.entry!.aspectRatio)),
+      musicRows.filter(row => matches(row, '')),
+      voiceRows.filter(row => matches(row, '')),
       canvasRows.filter(row => matches(row, '')),
     ])
-  }, [history, videoHistory, canvasSummaries, historyModelFilter, historyKindFilter, historyQuery, historyRatioFilter])
+  }, [history, videoHistory, musicHistory, speechHistory, canvasSummaries, historyModelFilter, historyKindFilter, historyQuery, historyRatioFilter])
 
   /**
    * Every model name appearing in either store, for the model filter.
@@ -1688,8 +1853,10 @@ export function ImageGenPanel(props: {
     ...new Set([
       ...history.filter(entry => entry.canvas === undefined).flatMap(entry => modelsOfHistoryEntry(entry)),
       ...videoHistory.filter(entry => entry.canvas === undefined).map(entry => entry.model),
+      ...musicHistory.flatMap(entry => entry.model === undefined ? [] : [entry.model]),
+      ...speechHistory.map(entry => entry.model),
     ]),
-  ], [history, videoHistory])
+  ], [history, videoHistory, musicHistory, speechHistory])
 
   /** Every ratio appearing in either store, for the ratio filter. */
   const historyRatioOptions = useMemo(() => [
@@ -1698,6 +1865,24 @@ export function ImageGenPanel(props: {
       ...videoHistory.filter(entry => entry.canvas === undefined).map(entry => entry.aspectRatio),
     ]),
   ], [history, videoHistory])
+
+  const refreshMusicHistory = useCallback((): void => {
+    api.musicHistoryList()
+      .then(entries => {
+        setMusicHistory(entries)
+        setMusicSelectedId(current => current !== null && entries.some(entry => entry.id === current) ? current : entries[0]?.id ?? null)
+      })
+      .catch(caught => { setHistoryLoadError(errorMessage(caught)) })
+  }, [api])
+
+  const refreshSpeechHistory = useCallback((): void => {
+    api.voiceHistoryList()
+      .then(entries => {
+        setSpeechHistory(entries)
+        setVoiceSelectedId(current => current !== null && entries.some(entry => entry.id === current) ? current : entries[0]?.id ?? null)
+      })
+      .catch(caught => { setHistoryLoadError(errorMessage(caught)) })
+  }, [api])
 
   // Load the host-persisted history and gallery once, when the panel first
   // becomes visible. Keeping this out of boot prevents eager full-size image
@@ -1727,13 +1912,23 @@ export function ImageGenPanel(props: {
     api.canvasList()
       .then(projects => { setCanvasSummaries(projects) })
       .catch(caught => { setHistoryLoadError(errorMessage(caught)) })
-  }, [api])
+    refreshMusicHistory()
+    refreshSpeechHistory()
+  }, [api, refreshMusicHistory, refreshSpeechHistory])
 
   useEffect(() => {
     if (!active || initialDataRequestedRef.current) return
     initialDataRequestedRef.current = true
     loadInitialData()
   }, [active, loadInitialData])
+
+  // The audio panels generate into their own stores; re-read the corresponding
+  // list when entering one, so a row does not wait for the next app launch.
+  useEffect(() => {
+    if (!active) return
+    if (workspace === 'music') refreshMusicHistory()
+    else if (workspace === 'voice') refreshSpeechHistory()
+  }, [active, refreshMusicHistory, refreshSpeechHistory, workspace])
 
   /**
    * 画布保存之后，历史里那一行要跟着变。
@@ -1906,19 +2101,18 @@ export function ImageGenPanel(props: {
             && task.error !== undefined && task.error !== ''
             && task.request.workflow !== 'replica'
             && !previousTasks.some(old => old.id === task.id && old.status === 'failed'))
-          setTasks(current => {
-            const completed = next.find(task => task.status === 'completed'
-              && task.result !== undefined
-              && task.request.workflow !== 'replica'
-              && !current.some(old => old.id === task.id && old.status === 'completed')
-              && !comparison?.taskIds.includes(task.id))
-            if (completed?.result !== undefined) {
-              setImages(completed.result.images)
-              if (completed.result.history !== undefined) setHistory(completed.result.history)
-              setError(completed.result.historyError ?? null)
-            }
-            return next
-          })
+          // Calling setImages from inside a setTasks *updater* is a side effect
+          // in a function React may invoke more than once (StrictMode) and was
+          // dropped in practice: the task became completed, yet its result never
+          // reached the board. `hydratedCompleted` is already computed from the
+          // previous task list above, so the side effect runs exactly once here.
+          const completed = hydratedCompleted.find(task => !comparison?.taskIds.includes(task.id))
+          if (completed?.result !== undefined) {
+            setImages(completed.result.images)
+            if (completed.result.history !== undefined) setHistory(completed.result.history)
+            setError(completed.result.historyError ?? null)
+          }
+          setTasks(() => next)
           if (failedNow?.error !== undefined) {
             setError(failedNow.error)
             setTaskTrayOpen(true)
@@ -2021,6 +2215,25 @@ export function ImageGenPanel(props: {
       setError(errorMessage(caught))
     } finally {
       setEnhancing(false)
+    }
+  }
+
+  /** Exact design: turn the brief in the prompt box into the editable layout JSON. */
+  const enhanceDesignDraft = async (): Promise<void> => {
+    if (prompt.trim() === '' || designEnhancing) return
+    if (!promptReady) {
+      openSettings()
+      return
+    }
+    setDesignEnhancing(true)
+    setError(null)
+    try {
+      const aspectRatio = size === 'auto' ? '1:1' : size
+      setDesignLayout(await api.enhanceDesignLayout(prompt.trim(), aspectRatio))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setDesignEnhancing(false)
     }
   }
 
@@ -2136,8 +2349,31 @@ export function ImageGenPanel(props: {
     if (!imageReady) return
     const selectedChoice = resolveModelChoice(modeGroups, { channelId: modelChannelId, model }, defaultChannelId)
     if (!channelReady(selectedChoice.channelId)) return
-    const promptText = prompt.trim()
-    if (promptText === '') {
+    let promptText = prompt.trim()
+    if (exactMode) {
+      promptText = designLayout.trim()
+      if (promptText === '') {
+        setError(tt('exact.errorEmpty'))
+        return
+      }
+      try {
+        const parsed = JSON.parse(promptText) as { canvas_settings?: unknown; layers?: unknown }
+        const hasSettings = parsed.canvas_settings !== null && typeof parsed.canvas_settings === 'object' && !Array.isArray(parsed.canvas_settings)
+        if (!hasSettings || !Array.isArray(parsed.layers) || parsed.layers.length === 0) {
+          setError(tt('exact.errorInvalid'))
+          return
+        }
+      } catch {
+        setError(tt('exact.errorInvalid'))
+        return
+      }
+    } else if (layersMode) {
+      promptText = promptText === '' ? tt('layers.defaultPrompt') : promptText
+      if (refs.images.length === 0) {
+        setError(tt('edit.required'))
+        return
+      }
+    } else if (promptText === '') {
       setError(tt('prompt.required'))
       return
     }
@@ -2147,15 +2383,17 @@ export function ImageGenPanel(props: {
     }
     const primary = refs.images[0]
     const baseRequest: Omit<GenerateRequest, 'model' | 'channelId'> = {
-      mode: tab === 'edit' ? 'edit' : 'text',
+      mode: referenceModes ? 'edit' : 'text',
       prompt: promptText,
       size,
       quality,
-      n: gifActive ? 1 : count,
+      n: gifActive || layersMode ? 1 : count,
       detail,
-      ...tab === 'edit' && primary !== undefined ? { image: primary.dataUrl } : {},
-      ...tab === 'edit' && refs.images.length > 1 ? { images: refs.images.slice(1).map(image => image.dataUrl) } : {},
-      ...tab === 'edit' && refs.images.length > 0 ? { refName: refs.images.map(image => image.name).join('、') } : {},
+      ...referenceModes && primary !== undefined ? { image: primary.dataUrl } : {},
+      ...referenceModes && refs.images.length > 1 ? { images: refs.images.slice(1).map(image => image.dataUrl) } : {},
+      ...referenceModes && refs.images.length > 0 ? { refName: refs.images.map(image => image.name).join('、') } : {},
+      ...exactMode ? { workflow: 'design' as const } : {},
+      ...layersMode ? { workflow: 'layers' as const, layers: layerCount } : {},
       ...gifActive
         ? {
             outputFormat: 'gif' as const,
@@ -2167,7 +2405,8 @@ export function ImageGenPanel(props: {
     setError(null)
     setSubmitting(true)
     try {
-      const targetChoices = (compareEnabled ? compareModels.map(modelChoiceFromKey).filter((choice): choice is ModelPickerValue => choice !== undefined) : [selectedChoice])
+      const comparisonEnabled = compareEnabled && !exactMode && !layersMode
+      const targetChoices = (comparisonEnabled ? compareModels.map(modelChoiceFromKey).filter((choice): choice is ModelPickerValue => choice !== undefined) : [selectedChoice])
         .filter(choice => modeGroups.some(group => group.id === choice.channelId && group.models.includes(choice.model)))
       if (targetChoices.length === 0) {
         setError(tt('compare.selectRequired'))
@@ -2177,8 +2416,8 @@ export function ImageGenPanel(props: {
       // References beyond the host's primary-plus-four contract would be
       // dropped upstream, so say so instead of sending a request that quietly
       // loses them. In compare mode one ceiling covers every target.
-      if (tab === 'edit' && refs.images.length > EDIT_REFERENCE_LIMIT) {
-        setError(tt('edit.modelLimit', { count: EDIT_REFERENCE_LIMIT }))
+      if (referenceModes && refs.images.length > editReferenceCapacity) {
+        setError(tt('edit.modelLimit', { count: editReferenceCapacity }))
         return
       }
       const comparisonId = targetChoices.length > 1 ? newComparisonId() : undefined
@@ -2682,6 +2921,34 @@ export function ImageGenPanel(props: {
     }
   }, [api, viewingVideoId])
 
+  const deleteMusicHistoryEntry = useCallback(async (id: string): Promise<void> => {
+    setMusicHistory(previous => previous.filter(entry => entry.id !== id))
+    setMusicSelectedId(current => current === id ? null : current)
+    setAudioHistorySyncToken(token => token + 1)
+    try {
+      const entries = await api.musicHistoryRemove(id)
+      setMusicHistory(entries)
+      setMusicSelectedId(current => current === null || entries.some(entry => entry.id === current) ? current : entries[0]?.id ?? null)
+      setAudioHistorySyncToken(token => token + 1)
+    } catch {
+      // Keep the optimistic local removal; entering the music workspace reloads.
+    }
+  }, [api])
+
+  const deleteSpeechHistoryEntry = useCallback(async (id: string): Promise<void> => {
+    setSpeechHistory(previous => previous.filter(entry => entry.id !== id))
+    setVoiceSelectedId(current => current === id ? null : current)
+    setAudioHistorySyncToken(token => token + 1)
+    try {
+      const entries = await api.voiceHistoryRemove(id)
+      setSpeechHistory(entries)
+      setVoiceSelectedId(current => current === null || entries.some(entry => entry.id === current) ? current : entries[0]?.id ?? null)
+      setAudioHistorySyncToken(token => token + 1)
+    } catch {
+      // Keep the optimistic local removal; entering the voice workspace reloads.
+    }
+  }, [api])
+
   const deleteHistoryGroup = async (group: HistoryGroup): Promise<void> => {
     const ids = new Set(group.entries.map(entry => entry.id))
     setHistory(previous => previous.filter(entry => !ids.has(entry.id)))
@@ -2725,6 +2992,11 @@ export function ImageGenPanel(props: {
     if (!window.confirm(tt('history.clearConfirm'))) return
     setHistory([])
     setVideoHistory([])
+    setMusicHistory([])
+    setSpeechHistory([])
+    setMusicSelectedId(null)
+    setVoiceSelectedId(null)
+    setAudioHistorySyncToken(token => token + 1)
     setBoardView(null)
     try {
       setHistory(await api.historyClear())
@@ -2738,6 +3010,17 @@ export function ImageGenPanel(props: {
     } catch {
       // Keep the cleared local state.
     }
+    try {
+      setMusicHistory(await api.musicHistoryClear())
+    } catch {
+      // Keep the cleared local state.
+    }
+    try {
+      setSpeechHistory(await api.voiceHistoryClear())
+    } catch {
+      // Keep the cleared local state.
+    }
+    setAudioHistorySyncToken(token => token + 1)
   }
 
   /** Add one generated image to the gallery (host deduplicates by content).
@@ -3065,7 +3348,9 @@ export function ImageGenPanel(props: {
   // why before spending a click.
   const activeModel = modeModels.includes(model) ? model : modeModels[0] ?? ''
   const promptLimit = promptCharLimit(gatewayUpstreamId(gatewaySnapshot, activeModel))
-  const promptOverLimit = promptLimit !== null && prompt.trim().length >= promptLimit
+  /** The exact mode sends the layout JSON, not the prose brief, to the image model. */
+  const promptForLimit = exactMode ? designLayout : prompt
+  const promptOverLimit = promptLimit !== null && promptForLimit.trim().length >= promptLimit
 
   // No image model in the catalog means there is nothing to submit to; the
   // reason renders under the button (see gatewayBlockedReason).
@@ -3274,7 +3559,7 @@ export function ImageGenPanel(props: {
           {isClip
             ? <video className={css.galleryImage} src={clip.url} muted playsInline preload="metadata" />
             : <img className={css.galleryImage} src={image!.url} alt={entry.prompt} loading="lazy" decoding="async" />}
-          <span className={css.galleryBadge}>{isClip ? tt('history.video') : entry.mode === 'edit' ? tt('mode.edit') : tt('mode.text')}</span>
+          <span className={css.galleryBadge}>{isClip ? tt('history.video') : entry.workflow === 'design' ? tt('mode.exact') : entry.workflow === 'layers' ? tt('mode.layers') : entry.mode === 'edit' ? tt('mode.edit') : tt('mode.text')}</span>
           {isClip ? <span className={css.galleryClipPlay} aria-hidden="true">
             <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
           </span> : null}
@@ -3401,10 +3686,12 @@ export function ImageGenPanel(props: {
 
       <div className={css.historyFilters}>
         <input className={css.historySearch} value={historyQuery} onChange={event => { setHistoryQuery(event.target.value) }} placeholder={tt('history.search')} aria-label={tt('history.search')} />
-        <Select value={historyKindFilter} onChange={value => { setHistoryKindFilter(value as 'all' | 'image' | 'video' | 'canvas') }} aria-label={tt('history.kind')}>
+        <Select value={historyKindFilter} onChange={value => { setHistoryKindFilter(value as 'all' | 'image' | 'video' | 'music' | 'voice' | 'canvas') }} aria-label={tt('history.kind')}>
           <option value="all">{tt('history.allKinds')}</option>
           <option value="image">{tt('history.imagesOnly')}</option>
           <option value="video">{tt('history.videosOnly')}</option>
+          <option value="music">{tt('history.musicOnly')}</option>
+          <option value="voice">{tt('history.voiceOnly')}</option>
           <option value="canvas">{tt('history.canvasesOnly')}</option>
         </Select>
         <Select value={historyModelFilter} onChange={value => { setHistoryModelFilter(value) }} aria-label={tt('history.model')}>
@@ -3429,6 +3716,11 @@ export function ImageGenPanel(props: {
           {unifiedHistory.map(row => {
             const isVideoRow = row.kind === 'video'
             const isCanvasRow = row.kind === 'canvas'
+            const isMusicRow = row.kind === 'music'
+            const isVoiceRow = row.kind === 'voice'
+            const isAudioRow = isMusicRow || isVoiceRow
+            const imageDrag = historyImageDragOf(row)
+            const canDragImage = workspace === 'normal' && referenceModes && imageDrag !== undefined
             // A canvas row is active when it is the document the workspace has
             // open. `undefined` never equals an id, so this stays false while
             // the canvas workspace is closed.
@@ -3436,7 +3728,11 @@ export function ImageGenPanel(props: {
               ? openCanvasId === row.canvas!.id
               : isVideoRow
                 ? viewingVideoId === row.entry!.id
-                : row.group!.entries.some(item => item.id === viewingHistoryId)
+                : isMusicRow
+                  ? workspace === 'music' && musicSelectedId === row.music!.id
+                  : isVoiceRow
+                    ? workspace === 'voice' && voiceSelectedId === row.voice!.id
+                    : row.group!.entries.some(item => item.id === viewingHistoryId)
             return (
               <div
                 key={row.key}
@@ -3444,8 +3740,26 @@ export function ImageGenPanel(props: {
                 data-active={isActive ? '' : undefined}
                 data-kind={row.kind}
                 data-video-row={isVideoRow ? '' : undefined}
+                data-music-row={isMusicRow ? '' : undefined}
+                data-voice-row={isVoiceRow ? '' : undefined}
                 data-canvas-row={isCanvasRow ? '' : undefined}
                 data-comparison={row.group !== undefined && row.group.models.length > 1 ? '' : undefined}
+                data-history-image-drag={canDragImage ? '' : undefined}
+                title={canDragImage ? tt('edit.historyDragHint') : undefined}
+                draggable={isAudioRow || canDragImage}
+                onDragStart={event => {
+                  if (isAudioRow) {
+                    const payload = isMusicRow
+                      ? { kind: 'music', id: row.music!.id }
+                      : { kind: 'voice', id: row.voice!.id, candidate: row.voice!.audios[0]?.candidate ?? 1 }
+                    event.dataTransfer.setData('application/x-dsh-imagegen-media', JSON.stringify(payload))
+                    event.dataTransfer.effectAllowed = 'copy'
+                    return
+                  }
+                  if (!canDragImage || imageDrag === undefined) return
+                  event.dataTransfer.setData(HISTORY_IMAGE_DRAG_MIME, JSON.stringify(imageDrag))
+                  event.dataTransfer.effectAllowed = 'copy'
+                }}
               >
                 <button
                   type="button"
@@ -3467,6 +3781,12 @@ export function ImageGenPanel(props: {
                       // that generation", and a clip has to play somewhere the user
                       // is already looking. The video tab stays for starting runs.
                       openVideoFromHistory(row.entry!)
+                    } else if (isMusicRow) {
+                      setMusicFocusId(row.music!.id)
+                      setWorkspace('music')
+                    } else if (isVoiceRow) {
+                      setVoiceFocusId(row.voice!.id)
+                      setWorkspace('voice')
                     } else {
                       void viewHistoryGroup(row.group!)
                     }
@@ -3498,6 +3818,12 @@ export function ImageGenPanel(props: {
                               <path d="M11.2 8.2l3.2-2.1v3.8l-3.2-1.7z" fill="currentColor" stroke="none" />
                             </svg>
                           </span>
+                        : isAudioRow
+                          ? <span className={css.historyThumbPlaceholder} data-audio-thumb="" title={tt(isMusicRow ? 'history.musicKind' : 'history.voiceKind')} aria-label={tt(isMusicRow ? 'history.musicKind' : 'history.voiceKind')}>
+                              {isMusicRow
+                                ? <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 12.1V4.2l7-1.5v7.7" /><circle cx="4.1" cy="12.2" r="1.9" /><circle cx="11.1" cy="10.5" r="1.9" /></svg>
+                                : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.2 8h1.4l1.1-3.8L6.8 11l1.9-6 1.4 4.1h3.7" /></svg>}
+                            </span>
                         : <span className={css.historyThumbPlaceholder} />}
                   <span className={css.historyInfo}>
                     <span className={css.historyPrompt}>{row.prompt}</span>
@@ -3506,12 +3832,36 @@ export function ImageGenPanel(props: {
                       {/* A canvas row has no model, and joining an empty list
                           would leave a stray " · " between the kind and the
                           time. */}
-                      {row.models.length === 0 ? null : <>{' · '}{row.models.join(' · ')}</>}
+                      {row.models.length === 0 || isAudioRow ? null : <>{' · '}{row.models.join(' · ')}</>}
                       {' · '}{formatTime(row.createdAt)}
                     </span>
                   </span>
                 </button>
                 <span className={css.historyActions}>
+                  {isMusicRow ? (
+                    <button
+                      type="button"
+                      className={css.historyIconAction}
+                      title={tt('music.canvas.add')}
+                      aria-label={tt('music.canvas.add')}
+                      data-history-music-canvas=""
+                      onClick={() => { addMusicToCanvas(row.music!.id) }}
+                    >
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+                    </button>
+                  ) : null}
+                  {isVoiceRow && row.voice!.audios.length > 0 ? (
+                    <button
+                      type="button"
+                      className={css.historyIconAction}
+                      title={tt('voice.action.toCanvas')}
+                      aria-label={tt('voice.action.toCanvas')}
+                      data-history-voice-canvas=""
+                      onClick={() => { addVoiceTakeToCanvas(`${row.voice!.id}:${row.voice!.audios[0]!.candidate}`) }}
+                    >
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
+                    </button>
+                  ) : null}
                   {isVideoRow ? (
                     <button
                       type="button"
@@ -3599,6 +3949,18 @@ export function ImageGenPanel(props: {
                       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 8h6M8 5v6" /></svg>
                     </button>
                   ) : null}
+                  {canDragImage ? (
+                    <button
+                      type="button"
+                      className={css.historyIconAction}
+                      title={tt('edit.useHistoryImage')}
+                      aria-label={tt('edit.useHistoryImage')}
+                      data-history-use-reference=""
+                      onClick={() => { if (imageDrag !== undefined) void addHistoryImageReference(imageDrag) }}
+                    >
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><circle cx="5.9" cy="6.1" r="1" /><path d="M13.5 10.2l-3.1-3.1L4.6 13" /><path d="M11.6 3.4v4M9.6 5.4h4" /></svg>
+                    </button>
+                  ) : null}
                   {/* 画布行不给删除：`row.group!` 对画布是 undefined，这里按下
                       去就是一次崩溃；而且删画布有它自己的入口（顶栏项目下拉），
                       那条路会连资产一起收拾，比在历史里删一条记录干净。 */}
@@ -3611,6 +3973,8 @@ export function ImageGenPanel(props: {
                     aria-label={tt('history.delete')}
                     onClick={() => {
                       if (isVideoRow) void deleteVideoHistoryEntry(row.entry!.id)
+                      else if (isMusicRow) void deleteMusicHistoryEntry(row.music!.id)
+                      else if (isVoiceRow) void deleteSpeechHistoryEntry(row.voice!.id)
                       else void deleteHistoryGroup(row.group!)
                     }}
                   >
@@ -3631,6 +3995,42 @@ export function ImageGenPanel(props: {
   // image composer, model picker, compare controls or results board.
   const isGeneration = workspace === 'normal' && tab !== 'gallery' && tab !== 'video'
   const isVideo = workspace === 'normal' && tab === 'video'
+  /** The 生图 shelf owns every image playbook; video/gallery have their own primaries. */
+  const imageSectionActive = (IMAGE_WORKSPACES as readonly PanelWorkspace[]).includes(workspace)
+    && !(workspace === 'normal' && (tab === 'video' || tab === 'gallery'))
+  /** Remember the last visible image playbook so leaving for 视频/素材库 does not lose it. */
+  useEffect(() => {
+    if (imageSectionActive) lastImageContextRef.current = { workspace, tab }
+  }, [imageSectionActive, workspace, tab])
+  const primaryKey: PrimaryNavKey = isVideo
+    ? 'video'
+    : isGallery
+      ? 'assets'
+      : workspace === 'canvas'
+        ? 'canvas'
+        : workspace === 'music'
+          ? 'music'
+          : workspace === 'voice'
+            ? 'voice'
+            : 'image'
+  const imagePlaybooks: ReadonlyArray<{ key: PanelWorkspace; labelKey: ImageGenKey }> = [
+    { key: 'normal', labelKey: 'workspace.normal' },
+    { key: 'ecommerce', labelKey: 'workspace.ecommerce' },
+    { key: 'replica', labelKey: 'workspace.replica' },
+    { key: 'outfit', labelKey: 'outfit.title' },
+    { key: 'promo', labelKey: 'promo.title' },
+    { key: 'aplus', labelKey: 'aplus.title' },
+    { key: 'ppt', labelKey: 'workspace.ppt' },
+  ]
+  const activeImagePlaybook = imagePlaybooks.findIndex(book => book.key === workspace)
+  const primaryLabelKeys: Record<PrimaryNavKey, ImageGenKey> = {
+    image: 'workspace.image',
+    video: 'workspace.video',
+    music: 'workspace.music',
+    voice: 'workspace.voice',
+    canvas: 'workspace.canvas',
+    assets: 'gallery.title',
+  }
 
   return (
     <div className={css.panel}>
@@ -3644,33 +4044,20 @@ export function ImageGenPanel(props: {
         <div className={css.panelNav}>
         <ModuleTabs
           ariaLabel={tt('workspace.label')}
-          activeIndex={workspace === 'normal' ? (tab === 'gallery' ? 1 : 0) : workspace === 'canvas' ? 2 : workspace === 'ecommerce' ? 3 : workspace === 'ppt' ? 4 : workspace === 'replica' ? 5 : workspace === 'outfit' ? 6 : workspace === 'promo' ? 7 : workspace === 'aplus' ? 8 : workspace === 'music' ? 9 : 10}
+          activeIndex={PRIMARY_NAV_KEYS.indexOf(primaryKey)}
           onSelect={index => {
-            if (index === 0) openTab('text')
-            else if (index === 1) openTab('gallery')
-            else if (index === 2) setWorkspace('canvas')
-            else if (index === 3) setWorkspace('ecommerce')
-            else if (index === 4) setWorkspace('ppt')
-            else if (index === 5) setWorkspace('replica')
-            else if (index === 6) setWorkspace('outfit')
-            else if (index === 7) setWorkspace('promo')
-            else if (index === 8) setWorkspace('aplus')
-            else if (index === 9) setWorkspace('music')
-            else setWorkspace('voice')
+            const next = PRIMARY_NAV_KEYS[index]
+            if (next === 'image') {
+              const last = lastImageContextRef.current
+              setWorkspace(last.workspace)
+              setTab(last.tab)
+            } else if (next === 'video') openTab('video')
+            else if (next === 'assets') openTab('gallery')
+            else if (next === 'canvas') setWorkspace('canvas')
+            else if (next === 'music') setWorkspace('music')
+            else if (next === 'voice') setWorkspace('voice')
           }}
-          items={[
-            { key: 'normal', label: tt('workspace.normal') },
-            { key: 'gallery', label: tt('gallery.title') },
-            { key: 'canvas', label: tt('workspace.canvas') },
-            { key: 'ecommerce', label: <>{tt('workspace.ecommerce')}<span className={css.previewBadge}>{tt('ecommerce.badge')}</span></> },
-            { key: 'ppt', label: tt('workspace.ppt') },
-            { key: 'replica', label: tt('workspace.replica') },
-            { key: 'outfit', label: tt('outfit.title') },
-            { key: 'promo', label: tt('promo.title') },
-            { key: 'aplus', label: tt('aplus.title') },
-            { key: 'music', label: tt('workspace.music') },
-            { key: 'voice', label: tt('workspace.voice') },
-          ]}
+          items={PRIMARY_NAV_KEYS.map(key => ({ key, label: tt(primaryLabelKeys[key]) }))}
         />
         </div>
         <span className={css.panelHeaderActions}>
@@ -3710,6 +4097,39 @@ export function ImageGenPanel(props: {
             onRefresh={refreshGateway}
           />
         )}
+
+      {imageSectionActive ? (
+        <nav className={css.imagePlayNav} role="tablist" aria-label={tt('workspace.imagePlayLabel')}>
+          <span className={css.imagePlayLead}>{tt('workspace.image')}</span>
+          {imagePlaybooks.map((book, index) => {
+            const active = workspace === book.key
+            return (
+              <button
+                key={book.key}
+                type="button"
+                role="tab"
+                data-image-play={book.key}
+                className={css.imagePlayTab}
+                aria-selected={active}
+                tabIndex={tabIndexFor(active)}
+                onClick={() => { setWorkspace(book.key) }}
+                onKeyDown={event => {
+                  onTablistKeyDown(event, {
+                    count: imagePlaybooks.length,
+                    index,
+                    select: next => {
+                      const target = imagePlaybooks[next]
+                      if (target !== undefined) setWorkspace(target.key)
+                    },
+                  })
+                }}
+              >
+                {tt(book.labelKey)}
+              </button>
+            )
+          })}
+        </nav>
+      ) : null}
 
       {/* `data-studio-workspace` lets the stylesheet key the ≤760px
        * non-scrolling split on the canvas/ppt workspaces without a `:has()`
@@ -3805,7 +4225,7 @@ export function ImageGenPanel(props: {
           ) : null}
           <div className={css.configScroll}>
             {/* generation sub-modes live inside the normal workspace */}
-            {workspace === 'normal' && tab !== 'gallery' ? (
+            {workspace === 'normal' && tab !== 'gallery' && tab !== 'video' ? (
               <section className={css.card}>
                 <SegmentedControl
                   id="dsh-imagegen-mode"
@@ -3814,7 +4234,7 @@ export function ImageGenPanel(props: {
                   className={css.modeTabs}
                   options={MODE_TABS.map(item => ({
                     value: item,
-                    label: tt(item === 'text' ? 'mode.text' : item === 'edit' ? 'mode.edit' : 'mode.video'),
+                    label: tt(MODE_LABEL_KEYS[item]),
                     disabled: outputFormat === 'gif' && item !== 'text',
                     title: outputFormat === 'gif' && item !== 'text' ? tt('params.gifLocksMode') : undefined,
                   }))}
@@ -4072,7 +4492,7 @@ export function ImageGenPanel(props: {
               </section>
             ) : null}
 
-            {isGeneration && tab === 'edit' ? (
+            {isGeneration && referenceModes ? (
               <section className={css.card}>
                 <ReferenceImages
                   images={refs.images}
@@ -4080,10 +4500,28 @@ export function ImageGenPanel(props: {
                   onAdd={files => { refs.add(files) }}
                   onRemove={refs.remove}
                   onClear={refs.clear}
+                  onHistoryImageDrop={addHistoryImageReference}
                   notice={editLimitNotice}
                   limit={editReferenceCapacity}
                 />
-                {refs.images[0] !== undefined ? (
+                {layersMode ? (
+                  <div className={css.paramGroup} data-layer-settings="">
+                    <label className={css.paramLabel} htmlFor="dsh-imagegen-layer-count">{tt('layers.count')}</label>
+                    <input
+                      id="dsh-imagegen-layer-count"
+                      className={css.layerCountInput}
+                      data-layer-count=""
+                      type="number"
+                      min={2}
+                      max={10}
+                      step={1}
+                      value={layerCount}
+                      onChange={event => { setLayerCount(Math.max(2, Math.min(10, Math.round(Number(event.target.value) || 4)))) }}
+                    />
+                    <span className={css.paramHint}>{tt('layers.countHint')}</span>
+                  </div>
+                ) : null}
+                {tab === 'edit' && refs.images[0] !== undefined ? (
                   <Button
                     variant="outline"
                     size="sm"
@@ -4104,11 +4542,51 @@ export function ImageGenPanel(props: {
 
                 {/* prompt (normal workspace only — ecommerce has its own form) */}
                 {isGeneration ? (<>
-                <section className={css.card}>
+                {exactMode ? (
+                  <section className={css.card} data-exact-workspace="">
+                    <p className={css.paramHint}>{tt('exact.intro')}</p>
+                    <label className={css.exactField}>
+                      <span className={css.paramLabel}>{tt('exact.briefLabel')}</span>
+                      <textarea
+                        className={css.prompt}
+                        value={prompt}
+                        data-exact-brief=""
+                        placeholder={tt('exact.briefPlaceholder')}
+                        onChange={(event) => { setPrompt(event.target.value); autoGrowPrompt(event.currentTarget) }}
+                        ref={node => { if (node !== null) autoGrowPrompt(node) }}
+                      />
+                    </label>
+                    <div className={css.promptFooter}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        data-exact-enhance=""
+                        disabled={prompt.trim() === '' || designEnhancing}
+                        onClick={() => { void enhanceDesignDraft() }}
+                      >
+                        {designEnhancing ? tt('exact.enhancing') : tt('exact.enhance')}
+                      </Button>
+                      <span className={css.promptCount}>{tt('exact.enhanceHint')}</span>
+                    </div>
+                    <label className={css.exactField}>
+                      <span className={css.paramLabel}>{tt('exact.layoutLabel')}</span>
+                      <textarea
+                        className={css.exactJson}
+                        value={designLayout}
+                        data-exact-layout=""
+                        placeholder={tt('exact.layoutPlaceholder')}
+                        spellCheck={false}
+                        onChange={event => { setDesignLayout(event.target.value) }}
+                      />
+                    </label>
+                    <span className={css.paramHint}>{tt('exact.layoutHint')}</span>
+                  </section>
+                ) : null}
+                {!exactMode ? (<section className={css.card}>
               <textarea
                 className={css.prompt}
                 value={prompt}
-                placeholder={tt('prompt.placeholder')}
+                placeholder={tt(layersMode ? 'layers.promptPlaceholder' : 'prompt.placeholder')}
                 onChange={(event) => { setPrompt(event.target.value); autoGrowPrompt(event.currentTarget) }}
                 ref={node => { if (node !== null) autoGrowPrompt(node) }}
               />
@@ -4143,7 +4621,7 @@ export function ImageGenPanel(props: {
                     : tt('prompt.countLimit', { count: prompt.length, limit: promptLimit })}
                 </span>
               </div>
-            </section>
+            </section>) : null}
 
             {/* parameters */}
             <section className={css.card}>
@@ -4162,7 +4640,7 @@ export function ImageGenPanel(props: {
                   ))}
                 </div>
               </div>
-              <div className={css.paramGroup}>
+              {!exactMode && !layersMode ? (<div className={css.paramGroup}>
                 <span className={css.paramLabel}>{tt('params.quality')}</span>
                 <div className={css.optionRow}>
                   {QUALITIES.map(option => (
@@ -4176,7 +4654,7 @@ export function ImageGenPanel(props: {
                     </Pill>
                   ))}
                 </div>
-              </div>
+              </div>) : null}
               {/* Animated GIF: only offered when the selected model can answer it
                   and the run is a plain text generation. */}
               {gifAvailable ? (
@@ -4218,7 +4696,7 @@ export function ImageGenPanel(props: {
                   ) : null}
                 </div>
               ) : null}
-              <div className={css.paramGroup}>
+              {!layersMode ? (<div className={css.paramGroup}>
                 <span className={css.paramLabel}>{tt('params.count')}</span>
                 <div className={css.optionRow}>
                   {[1, 2, 3, 4].map(option => (
@@ -4235,8 +4713,8 @@ export function ImageGenPanel(props: {
                   ))}
                 </div>
                 {gifActive ? <span className={css.paramHint}>{tt('params.gifSingleCount')}</span> : null}
-              </div>
-              <div className={css.paramGroup}>
+              </div>) : null}
+              {!exactMode && !layersMode ? (<div className={css.paramGroup}>
                 <span className={css.paramLabel}>{tt('params.detail')}</span>
                 <div className={css.optionRow}>
                   {DETAILS.map(option => (
@@ -4251,7 +4729,7 @@ export function ImageGenPanel(props: {
                   ))}
                 </div>
                 <span className={css.paramHint}>{tt('detail.hint')}</span>
-              </div>
+              </div>) : null}
             </section>
             </>) : null}
           </div>
@@ -4309,7 +4787,7 @@ export function ImageGenPanel(props: {
                 {modelLifecycleNotice}
               </p>
             ) : null}
-            {isGeneration ? <div className={css.compareControl}>
+            {isGeneration && !exactMode && !layersMode ? <div className={css.compareControl}>
               <label className={css.compareToggle}>
                 <input
                   type="checkbox"
@@ -4433,6 +4911,12 @@ export function ImageGenPanel(props: {
               videoTarget={musicVideoTarget}
               onVideoTargetHandled={() => { setMusicVideoTarget(undefined) }}
               onVideoProduced={acceptMixedVideo}
+              focusEntryId={musicFocusId}
+              onFocusHandled={() => { setMusicFocusId(undefined) }}
+              onSelectedChange={setMusicSelectedId}
+              onHistoryChanged={refreshMusicHistory}
+              historySyncToken={audioHistorySyncToken}
+              voiceHistory={speechHistory}
             />
           ) : null}
 
@@ -4442,6 +4926,12 @@ export function ImageGenPanel(props: {
               api={api}
               active={active && workspace === 'voice'}
               onAddTakeToCanvas={addVoiceTakeToCanvas}
+              focusEntryId={voiceFocusId}
+              onFocusHandled={() => { setVoiceFocusId(undefined) }}
+              onSelectedChange={setVoiceSelectedId}
+              onHistoryChanged={refreshSpeechHistory}
+              historySyncToken={audioHistorySyncToken}
+              musicHistory={musicHistory}
               videoHistory={videoHistory}
               onVideoProduced={acceptMixedVideo}
             />
@@ -4456,6 +4946,7 @@ export function ImageGenPanel(props: {
                 config={gatewayConfig}
                 active={active && tab === 'video'}
                 tasks={videoTasks}
+                videoHistory={videoHistory}
                 onRefreshTasks={refreshVideoTasks}
                 onAddToConversation={addClipToConversation}
                 onAddToCanvas={addClipToCanvas}
@@ -4874,9 +5365,11 @@ export function ImageGenPanel(props: {
                     <img
                       className={css.image}
                       src={srcOf(image)}
-                      alt={image.revisedPrompt ?? `${tt('panel.title')} ${index + 1}`}
+                      alt={image.label ?? image.revisedPrompt ?? `${tt('panel.title')} ${index + 1}`}
                     />
-                    {image.revisedPrompt !== undefined ? (
+                    {image.label !== undefined ? (
+                      <figcaption className={css.imageCaption} data-layer-label="">{image.label}</figcaption>
+                    ) : image.revisedPrompt !== undefined ? (
                       <figcaption className={css.imageCaption} title={image.revisedPrompt}>
                         {tt('revisedPrompt', { prompt: image.revisedPrompt })}
                       </figcaption>
@@ -4920,7 +5413,7 @@ export function ImageGenPanel(props: {
           ) : null}
           </section>
           {/* 历史列：中心列归外壳所有之后，历史落在工作台自己的三栏里，不再接管侧栏区域。 */}
-          {workspace === 'normal' ? historyPanel : null}
+          {workspace === 'normal' || workspace === 'canvas' || workspace === 'music' || workspace === 'voice' ? historyPanel : null}
         </div>
 
       </div>

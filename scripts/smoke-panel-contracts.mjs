@@ -36,7 +36,7 @@ await check('C1 the canvas drop caps exist and the drop handler enforces both', 
   // promise it has to keep is read from its text: the caps are applied BEFORE
   // anything is read, and the reads are sequential. A `Promise.all` over the
   // dropped files is the shape that used to seize the page.
-  const dropBlock = canvasSourceText().match(/const onDrop = useCallback\([\s\S]{0,3000}?\[addAssets, api, screenToWorld, uploadCanvasFile\]\)/)?.[0] ?? ''
+  const dropBlock = canvasSourceText().match(/const onDrop = useCallback\([\s\S]*?\[[^\]]*\baddAssets\b[^\]]*\]\)/)?.[0] ?? ''
   assert.ok(dropBlock !== '', 'the canvas drop handler is findable')
   assert.match(dropBlock, /file\.size > DROP_IMAGE_MAX_BYTES/, 'a dropped image over the size cap is filtered out')
   assert.match(dropBlock, /\.slice\(0, DROP_IMAGE_MAX_COUNT\)/, 'a drop is capped to a maximum number of images')

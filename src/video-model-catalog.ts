@@ -60,17 +60,30 @@ const ENTRIES: Record<Exclude<VideoModelFamily, 'unknown'>, Omit<VideoCatalogEnt
   // `metadata.url`；`metadata.image_mode` 区分玩法（text-to-video /
   // first-last-frame / reference），参考图走 `metadata.src_ref_images`。
   //
-  // 分辨率只有 768P 一档：网关的 2K 是"生成 768P + RelayVSR 超分"，由聚合
-  // 模型（`minimax-h3-2k` / `minimax-h3-ref-2k`）在服务端完成，客户端不需要
-  // 也不应该自己挑 2K。时长 1–20 秒，这里仍按 5/10/15 三档提供。
+  // 原生渲染是 768P；2K 由网关在服务端「生成 768P + RelayVSR 超分」完成，
+  // 用 metadata.resolution=2K 显式请求（MaaS 实测 16:9 得到 2688×1536）。
+  // 时长 1–20 秒，这里仍按 5/10/15 三档提供。
   'h3-v2': {
     label: 'MaaS H3',
     labelZh: 'MaaS H3 视频',
     known: true,
     modes: ['text', 'image', 'keyframe', 'reference'],
-    resolutions: ['768P'],
+    // 768P is the native render; 2K asks the gateway's RelayVSR aggregate to
+    // super-resolve that render. Both are accepted by minimax-h3-2k's schema.
+    resolutions: ['768P', '2K'],
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
     durations: [5, 10, 15],
+    supportsSeed: false,
+    requiresReference: false,
+  },
+  relayvsr: {
+    label: 'RelayVSR',
+    labelZh: '视频超分',
+    known: true,
+    modes: ['upscale'],
+    resolutions: ['2K'],
+    aspectRatios: [],
+    durations: [5],
     supportsSeed: false,
     requiresReference: false,
   },
@@ -85,6 +98,11 @@ export function describeVideoModel(model: string): VideoCatalogEntry {
   // 自己的网关，那个前缀在网关侧就只有这一种契约。
   if (/^minimax[-_.]?h3(?:$|[-_.])/i.test(id)) {
     return { family: 'h3-v2', ...ENTRIES['h3-v2'] }
+  }
+  // 独立视频超分模型：只在 upscale 模式使用。MaaS 的 /v1/models 里有它，
+  // 但 /ov/capabilities 没有，因此 UI 走自己的超分入口而不是通用视频选择器。
+  if (/^relay[-_.]?vsr(?:$|[-_.])/i.test(id)) {
+    return { family: 'relayvsr', ...ENTRIES.relayvsr }
   }
   // A well-known generic-video naming convention: anything that is clearly a
   // video model but not one of the families above still gets the generic
@@ -204,10 +222,10 @@ export function clampVideoSeconds(seconds: number): number {
  * must rank below 1080P so a model that only takes 768P degrades a 1080P ask
  * to it (and never up from 480P past a tier the caller asked for).
  */
-const RESOLUTION_RANK: readonly VideoResolution[] = ['480P', '720P', '768P', '1080P']
+const RESOLUTION_RANK: readonly VideoResolution[] = ['480P', '720P', '768P', '1080P', '2K']
 
 /** Every tier the plugin can name on the wire, lowest first. */
-export const VIDEO_RESOLUTIONS: readonly VideoResolution[] = ['480P', '720P', '768P', '1080P']
+export const VIDEO_RESOLUTIONS: readonly VideoResolution[] = ['480P', '720P', '768P', '1080P', '2K']
 
 /**
  * Read one resolution off an untrusted request body.

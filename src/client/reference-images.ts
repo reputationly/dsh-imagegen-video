@@ -11,6 +11,40 @@ export const EDIT_REFERENCE_TOTAL_BYTES = 16 * 1024 * 1024
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 export interface EditReference { id: string; name: string; dataUrl: string; bytes: number }
 
+/** Internal drag payload from the unified history rail's image row. */
+export const HISTORY_IMAGE_DRAG_MIME = 'application/x-dsh-imagegen-history-image'
+export interface HistoryImageDragPayload { url: string; mime: string; name: string }
+
+/** During dragover Chrome hides custom data, so the MIME type is the reliable
+ *  signal that lets the reference area light up before the drop. */
+export function hasHistoryImageDrag(data: DataTransfer | null): boolean {
+  if (data === null) return false
+  try {
+    if (Array.from(data.types ?? []).includes(HISTORY_IMAGE_DRAG_MIME)) return true
+    return data.getData(HISTORY_IMAGE_DRAG_MIME) !== ''
+  } catch {
+    return false
+  }
+}
+
+/** Parse and constrain the payload to a history-store image URL. Only our own
+ *  row may become a reference; arbitrary text dropped from another page may not. */
+export function historyImageDragPayload(data: DataTransfer | null): HistoryImageDragPayload | null {
+  if (data === null) return null
+  try {
+    const raw = data.getData(HISTORY_IMAGE_DRAG_MIME)
+    if (raw === '') return null
+    const value = JSON.parse(raw) as Partial<HistoryImageDragPayload> | null
+    if (value === null || typeof value !== 'object') return null
+    if (typeof value.url !== 'string' || !value.url.startsWith('/api/dsh-imagegen/history/image/')) return null
+    if (typeof value.mime !== 'string' || !value.mime.startsWith('image/')) return null
+    if (typeof value.name !== 'string' || value.name.trim() === '') return null
+    return { url: value.url, mime: value.mime, name: value.name }
+  } catch {
+    return null
+  }
+}
+
 export function clipboardImageFiles(data: DataTransfer | null): File[] {
   if (!data) return []
   const files = Array.from(data.files ?? []).filter(file => file.type.startsWith('image/'))

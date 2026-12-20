@@ -190,6 +190,8 @@ export function gatewayUrl(baseURL: string, path: `/${string}`): string {
 export function gatewayChannel(inputs: {
   readonly entries: readonly GatewayEntry[]
   readonly baseURL: string
+  /** Image models present in /v1/models but missing from ov/capabilities. */
+  readonly extraImageModels?: readonly { readonly model: string; readonly label: string }[]
 }): {
   id: string
   preset: string
@@ -209,6 +211,11 @@ export function gatewayChannel(inputs: {
   const modelsOf = (kind: string, operation: string): { alias: string; id: string }[] => inputs.entries
     .filter(entry => entry.transport.kind === kind && entry.operation === operation)
     .map(entry => ({ alias: displayNameOf(entry), id: entry.model }))
+  const entryModels = modelsOf('images', 'generate_image')
+  const extraModels = (inputs.extraImageModels ?? [])
+    .filter(option => option.model !== '' && option.label !== '')
+    .filter(option => !entryModels.some(model => model.alias === option.label || model.id === option.model))
+    .map(option => ({ alias: option.label, id: option.model }))
   return {
     id: GATEWAY_CHANNEL_ID,
     preset: '',
@@ -220,7 +227,7 @@ export function gatewayChannel(inputs: {
     autoReferenceLimit: true,
     protocol: 'auto',
     auth: 'api-key',
-    models: modelsOf('images', 'generate_image'),
+    models: [...entryModels, ...extraModels],
     videoModels: modelsOf('videos_task', 'generate_video'),
     musicModels: modelsOf('videos_task', 'generate_music'),
   }

@@ -34,6 +34,8 @@ export interface ModelCatalogEntry {
   supportsAspectRatio: boolean
   /** Quality tiers the family interprets natively. */
   qualityTiers: string[]
+  /** Reference images the gateway accepts. Absent keeps the studio's 5-image ceiling. */
+  maxReferences?: number
   /**
    * Where this exact id sits in its life, from the built-in baseline.
    *
@@ -81,6 +83,37 @@ const ENTRIES: Record<Exclude<ModelFamily, 'unknown'>, Omit<ModelCatalogEntry, '
     supportsEdit: true,
     supportsAspectRatio: false,
     qualityTiers: ['2K'],
+    // MaaS capability snapshot: limits.maxReferenceImages = 4.
+    maxReferences: 4,
+  },
+  'design-image': {
+    label: 'Design 2',
+    labelZh: 'Design 2',
+    known: true,
+    // Live MaaS probe: /images/edits accepts one reference and returns 1024² RGBA.
+    supportsEdit: true,
+    supportsAspectRatio: false,
+    qualityTiers: ['2K'],
+    maxReferences: 1,
+  },
+  'qwen-image': {
+    label: 'Qwen Image',
+    labelZh: 'Qwen 图像',
+    known: true,
+    // Official Qwen-Image-2.0-Pro edit docs: 1–3 input images, 1–6 outputs.
+    supportsEdit: true,
+    supportsAspectRatio: false,
+    qualityTiers: ['2K'],
+    maxReferences: 3,
+  },
+  'image-layers': {
+    label: 'Image Layers',
+    labelZh: '图片分层',
+    known: true,
+    supportsEdit: true,
+    supportsAspectRatio: false,
+    qualityTiers: [],
+    maxReferences: 1,
   },
 }
 
@@ -140,6 +173,12 @@ export function describeModel(model: string): ModelCatalogEntry {
   // 部署自家网关的 H3 图像族：裸模型 `minimax-h3-image` 与聚合模型
   // `minimax-h3-image-enhanced` 都走 OpenAI 形状，尺寸只认 `size`。
   if (/^minimax[-_.]?h3[-_.]?image(?:$|[-_.])/i.test(id)) return { family: 'h3-image', ...ENTRIES['h3-image'], lifecycle: 'active' }
+  // 蒜狸 MaaS 部署的 Design 2：文生图/单图参考编辑，支持 Figma 式 JSON 版式与 RGBA。
+  if (/^design[-_.]?2(?:$|[-_.])/i.test(id)) return { family: 'design-image', ...ENTRIES['design-image'], lifecycle: 'active' }
+  // Qwen-Image-Layered 的部署别名。它只能做参考图分层，不应出现在普通文生图选择里。
+  if (/^design[-_.]?layer(?:[-_.]?2)?(?:$|[-_.])/i.test(id)) return { family: 'image-layers', ...ENTRIES['image-layers'], lifecycle: 'active' }
+  // Qwen-Image-Pro（DashScope 的 qwen-image-2.0-pro 系列）走 OpenAI 形状。
+  if (/^qwen[-_.]?image(?:$|[-_.])/i.test(id)) return { family: 'qwen-image', ...ENTRIES['qwen-image'], lifecycle: 'active' }
   // Tier 3.
   return { family: 'unknown', label: 'unknown', labelZh: '未知协议', known: false, supportsEdit: true, supportsAspectRatio: false, qualityTiers: [], lifecycle: 'active' }
 }

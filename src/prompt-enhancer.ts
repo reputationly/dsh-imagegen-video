@@ -114,3 +114,70 @@ export async function polishPrompt(chat: HostChatClient, prompt: string, signal?
   })
   return stripReasoning(answer)
 }
+
+/**
+ * The Figma-style layout caption contract from the Ming-Image Design model
+ * card. Design 2 accepts a JSON layout document as its prompt; feeding it a
+ * prose paragraph loses the explicit coordinates, z-order and verbatim copy
+ * that make the "exact" workflow different from ordinary text-to-image.
+ */
+const DESIGN_LAYOUT_SYSTEM_PROMPT = [
+  'You are a senior visual designer and image-prompt engineer. Expand the user request into one precise, high-resolution Figma-style caption. Return only one JSON object, with no markdown fences or commentary.',
+  'Use exactly two top-level keys. `canvas_settings` contains exactly `aspect_ratio`, `ambient_lighting`, and `image_style`. `layers` lists visible groups from background to topmost overlay. Every layer contains exactly `description`, `coordinates`, `hierarchy_and_relation`, and `color_specs`; `color_specs` is an array of hex colors.',
+  '`coordinates` MUST be one string, never an object or array, in exactly this form: "cx: 0.500, cy: 0.500, w: 1.000, h: 1.000". Values are normalized; each bbox encloses its complete owned object and stays inside the canvas.',
+  'A layer is one selectable visible semantic group: background, full person, coherent object, panel, card, row, or text block. Prefer the fewest groups that preserve the layout. Keep people and objects intact. Never create invisible parents, guides, placeholders, empty layers, duplicate summaries, or multiple owners for one element.',
+  'Preserve every user-supplied rendered string character-for-character and as one contiguous string. Unless multiple visible copies are requested, it must occur exactly once across all description fields and zero times in hierarchy_and_relation. Quote it only where describing its visible rendering; refer to the related subject elsewhere with unquoted semantic wording. Enumerate intended copy, invent extra copy sparingly, and never hide content behind "other text", "remaining labels", or "etc."',
+  'Describe concrete composition, typography, materials, texture, lighting, pose, and camera treatment without literary filler. Use hierarchy_and_relation only for ownership, alignment, containment, stacking, and occlusion.',
+  'Infer structured layouts first. Use one complete layer per card and state its row and column. A compact secondary table may be one layer only if every header and cell is listed; otherwise use a visible shared frame when present, one complete header, and one complete layer per body row, binding values to columns and stating blanks. Enumerate sequences, schedules, spans, gaps, and vacant tracks in visual order. Do not mistake ordinary alignment for a table.',
+  'Silently verify schema, string coordinates, Z-order, exact-text counts, geometry, bbox validity, and completeness before answering.',
+].join('\n')
+
+/** Accept only the two-key layout shape the Design 2 model card documents. */
+function normalizedDesignLayout(value: unknown, aspectRatio: string): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const root = value as Record<string, unknown>
+  if (root.canvas_settings === null || typeof root.canvas_settings !== 'object' || Array.isArray(root.canvas_settings)) return undefined
+  if (!Array.isArray(root.layers) || root.layers.length === 0) return undefined
+  const layers = root.layers.filter(layer => {
+    if (layer === null || typeof layer !== 'object' || Array.isArray(layer)) return false
+    const item = layer as Record<string, unknown>
+    return typeof item.description === 'string'
+      && item.description.trim() !== ''
+      && typeof item.coordinates === 'string'
+      && typeof item.hierarchy_and_relation === 'string'
+      && Array.isArray(item.color_specs)
+  })
+  if (layers.length === 0) return undefined
+  return {
+    canvas_settings: { ...(root.canvas_settings as Record<string, unknown>), aspect_ratio: aspectRatio },
+    layers,
+  }
+}
+
+/**
+ * Turn a brief into the structured layout prompt used by exact design mode.
+ * The model answers JSON; this function validates the documented shape and
+ * fails loudly instead of sending a half-parsed document to the image model.
+ */
+export async function enhanceDesignLayout(
+  chat: HostChatClient,
+  prompt: string,
+  options: { aspectRatio?: string; signal?: AbortSignal } = {},
+): Promise<string> {
+  requireHostChat(chat)
+  const ratio = options.aspectRatio !== undefined && /^\d+:\d+$/.test(options.aspectRatio.trim())
+    ? options.aspectRatio.trim()
+    : '1:1'
+  const answer = await chat.complete({
+    temperature: 0.25,
+    system: DESIGN_LAYOUT_SYSTEM_PROMPT,
+    content: `Design brief (preserve its language and every quoted string):\n${prompt}\n\nCanvas aspect ratio: ${ratio}`,
+    ...options.signal === undefined ? {} : { signal: options.signal },
+  })
+  const parsed = jsonPayload(answer)
+  const layout = normalizedDesignLayout(parsed, ratio)
+  if (layout === undefined) {
+    throw new Error('提示词增强没有返回可用的版式 JSON（需要 canvas_settings 与至少一个图层），请重试')
+  }
+  return JSON.stringify(layout, null, 2)
+}

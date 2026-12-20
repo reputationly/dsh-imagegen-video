@@ -171,6 +171,8 @@ const POLL_POLICY: Record<string, { intervalMs: number; deadlineMs: number }> = 
   // 部署自家网关的 H3：单实例串行，768P 一段 5 秒约 3 分钟，2K 聚合还要再走一遍
   // 超分，排队另计，所以给 40 分钟——比别的族更宽，但不至于让用户干等一小时。
   'h3-v2': { intervalMs: 5_000, deadlineMs: 40 * 60_000 },
+  // 独立超分也走网关任务，源视频越长排队越久；与其同级的 40 分钟上限。
+  relayvsr: { intervalMs: 5_000, deadlineMs: 40 * 60_000 },
   unknown: { intervalMs: 5_000, deadlineMs: 20 * 60_000 },
 }
 
@@ -1039,6 +1041,10 @@ function h3ReferenceExtension(mime: string): string {
   if (mime === 'image/webp') return 'webp'
   if (mime === 'image/heic') return 'heic'
   if (mime === 'image/heif') return 'heif'
+  if (mime === 'video/mp4') return 'mp4'
+  if (mime === 'video/webm') return 'webm'
+  if (mime === 'video/quicktime') return 'mov'
+  if (mime === 'video/x-matroska') return 'mkv'
   return 'jpg'
 }
 
@@ -1116,7 +1122,12 @@ async function h3v2SubmitBody(
     // 放在任何上传之前：空提示词会被网关 400，而上传的时间已经白花了。
     throw new VideoGenError('提示词不能为空：网关要求文本项非空', 'video-bad-prompt')
   }
-  const metadata: Record<string, unknown> = { resolution: '768P', generate_audio: true }
+  // 768P is the native render. 2K asks the gateway's aggregate to super-resolve
+  // it (the capability schema lists both tiers); it is a real, selectable option.
+  const metadata: Record<string, unknown> = {
+    resolution: request.resolution === '2K' ? '2K' : '768P',
+    generate_audio: true,
+  }
   if (request.aspectRatio.trim() !== '') metadata.ratio = request.aspectRatio
   const body: Record<string, unknown> = {
     model: wireModel,
@@ -1162,6 +1173,55 @@ async function h3v2SubmitBody(
     body.image = await uploadH3Reference(upstream, baseUrl, references.primary, 0, signal)
   }
   return body
+}
+
+/** RelayVSR source upload: a single video, kept below the /ov/files size guard. */
+const MAX_UPSCALE_SOURCE_BYTES = 32 * 1024 * 1024
+
+/**
+ * Build the RelayVSR upscale submit body.
+ *
+ * The gateway's `/videos` task takes `{model,prompt,metadata.video}`; our live
+ * probe also confirmed a local data URL has to be parked in `/ov/files` first
+ * (a file from the browser is not reachable by the gateway). The model defaults
+ * to a native 2× pass and keeps the source duration/audio; prompt is required
+ * by the generic task wrapper even though it does not steer the restoration.
+ */
+async function relayvsrSubmitBody(
+  upstream: VideoUpstreamConfig,
+  request: VideoGenerateRequest,
+  model: string,
+  baseUrl: string,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (request.mode !== 'upscale') {
+    throw new VideoGenError('RelayVSR 只支持视频超分模式', 'video-bad-upscale-mode')
+  }
+  const raw = request.sourceVideo?.trim() ?? ''
+  if (raw === '') {
+    throw new VideoGenError('视频超分需要一个源视频', 'video-bad-upscale-source')
+  }
+  const match = /^data:(video\/[a-z0-9.+-]+);base64,(.*)$/s.exec(raw)
+  if (match === null || match[2] === undefined || match[2] === '') {
+    throw new VideoGenError('源视频不是有效的 base64 MP4/MOV/WebM 数据', 'video-bad-upscale-source')
+  }
+  const mime = match[1]!.toLowerCase()
+  if (!['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'].includes(mime)) {
+    throw new VideoGenError('视频超分仅支持 MP4、MOV、WebM、MKV', 'video-bad-upscale-source')
+  }
+  const bytes = Buffer.from(match[2]!, 'base64')
+  if (bytes.byteLength === 0) {
+    throw new VideoGenError('源视频内容为空', 'video-bad-upscale-source')
+  }
+  if (bytes.byteLength > MAX_UPSCALE_SOURCE_BYTES) {
+    throw new VideoGenError('源视频超过 32MB 上限，请先裁剪或压缩后再超分', 'video-bad-upscale-source')
+  }
+  const url = await uploadH3Reference(upstream, baseUrl, { mime, base64: match[2]! }, 0, signal)
+  return {
+    model,
+    prompt: request.prompt.trim() === '' ? 'upscale this video, keep all source content and audio' : request.prompt,
+    metadata: { video: url },
+  }
 }
 
 /**
@@ -1339,7 +1399,9 @@ export async function generateVideo(
   let taskId = ''
   try {
     // H3 builds its body asynchronously because references upload first.
-    const body = family === 'h3-v2'
+    const body = family === 'relayvsr'
+      ? await relayvsrSubmitBody(upstream, request, model, baseUrl, submitBudget.signal)
+      : family === 'h3-v2'
       ? await h3v2SubmitBody(
         upstream,
         request,

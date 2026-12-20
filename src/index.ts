@@ -31,6 +31,7 @@ import {
   entriesOfKind, gatewayChannel, isCredentialRefName, modelOptionsOf, pluginSnapshotOf,
   selectDefaultAlias, selectDefaultImageAlias, type GatewayCatalogHost, type GatewayCredentialsHost, type GatewayEndpoint,
 } from './gateway-catalog.ts'
+import { extraImageModelsFor, mergeImageModelOptions } from './image-extra-models.ts'
 import { IMAGEGEN_SETTINGS_NAMESPACE, isChannelProtocolPreference, type GatewayCatalogSnapshot, type CanvasSkillConfigApplyRequest, type CanvasSkillConfigApplyResult, type CanvasSkillConfigSaveRequest, type CanvasSkillConfigSaveResult, type CanvasSkillConfigView, type CanvasSkillInstallRequest, type CanvasSkillInstallResult, type CanvasSkillLibrary, type CanvasSkillRemoveResult, type ChannelConfig, type ModelMapping } from './protocol.ts'
 import { makeRoutes, type SettingsSeam } from './routes.ts'
 import { syncAllTemplates } from './templates-store.ts'
@@ -772,7 +773,12 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
     // 目录决定，密钥在提交时按凭据名现取——插件不再有自己的渠道、预设或密钥配置。
     const snapshot = pluginSnapshotOf(gatewayHost())
     const endpoint = gatewayEndpoint()
-    const gateway = endpoint === undefined ? undefined : gatewayChannel({ entries: snapshot.entries, baseURL: endpoint.baseURL })
+    const extraImageModels = extraImageModelsFor(endpoint?.baseURL)
+    const gateway = endpoint === undefined ? undefined : gatewayChannel({
+      entries: snapshot.entries,
+      baseURL: endpoint.baseURL,
+      ...extraImageModels.length === 0 ? {} : { extraImageModels },
+    })
     const channels = gateway === undefined ? [] : [{ ...gateway, apiKey: gatewayKey, resolveApiKey: () => reloadGatewayKey() }]
     const defaultChannelId = gateway?.id ?? ''
     const imageEntries = entriesOfKind(snapshot.entries, 'images')
@@ -1234,11 +1240,16 @@ export function apply(ctx: Context, config?: Config): (() => void) | void {
         const gatewaySnapshot = (): GatewayCatalogSnapshot => {
           const host = sctx.get('suanliModels') as GatewayCatalogHost | undefined
           const snapshot = pluginSnapshotOf(host)
+          const endpoint = gatewayEndpoint()
+          const image = mergeImageModelOptions(
+            modelOptionsOf(entriesOfKind(snapshot.entries, 'images')),
+            extraImageModelsFor(endpoint?.baseURL),
+          )
           return {
             status: snapshot.status,
             version: snapshot.version,
             fetchedAt: snapshot.fetchedAt,
-            image: modelOptionsOf(entriesOfKind(snapshot.entries, 'images')),
+            image,
             video: modelOptionsOf(entriesOfKind(snapshot.entries, 'videos_task').filter(entry => entry.operation === 'generate_video')),
             music: modelOptionsOf(entriesOfKind(snapshot.entries, 'videos_task').filter(entry => entry.operation === 'generate_music')),
           }

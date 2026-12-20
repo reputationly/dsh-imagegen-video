@@ -3,7 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus, X, ChevronLeft, ChevronRight, ImagePlus } from 'lucide-react'
 import { tt } from './helpers.ts'
-import { clipboardImageFiles, EDIT_REFERENCE_LIMIT, type EditReference } from './reference-images.ts'
+import {
+  clipboardImageFiles,
+  EDIT_REFERENCE_LIMIT,
+  hasHistoryImageDrag,
+  historyImageDragPayload,
+  type EditReference,
+  type HistoryImageDragPayload,
+} from './reference-images.ts'
 import css from './reference-images.module.css'
 
 export function ReferenceImages(props: {
@@ -15,11 +22,14 @@ export function ReferenceImages(props: {
   notice?: string | null
   /** Effective ceiling for the selected model/channel (defaults to the safe 5). */
   limit?: number
+  /** Drop or click a history image into this reference slot. */
+  onHistoryImageDrop?: (image: HistoryImageDragPayload) => void | Promise<void>
 }) {
   const input = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState(false)
   const index = props.images.findIndex(image => image.id === previewId)
   const preview = props.images[index]
   const close = (): void => { setPreviewId(null) }
@@ -56,9 +66,30 @@ export function ReferenceImages(props: {
   // 等于让那个计数永远归不了零，覆盖层会一直盖在界面上关不掉。这里只阻止
   // 默认行为（浏览器别把图片当链接打开），事件本身继续往上走。
   return <>
-    <section className={css.root} data-edit-references="" aria-label={tt('edit.references')} tabIndex={0}
-      onDragOver={event => { event.preventDefault() }}
-      onDrop={event => { event.preventDefault(); props.onAdd(Array.from(event.dataTransfer.files)) }}
+    <section className={css.root} data-edit-references="" data-drag-over={dragOver ? 'true' : undefined} aria-label={tt('edit.references')} tabIndex={0}
+      onDragEnter={event => {
+        if (props.onHistoryImageDrop === undefined || !hasHistoryImageDrag(event.dataTransfer)) return
+        event.preventDefault()
+        setDragOver(true)
+      }}
+      onDragOver={event => {
+        event.preventDefault()
+        if (props.onHistoryImageDrop !== undefined && hasHistoryImageDrag(event.dataTransfer)) setDragOver(true)
+      }}
+      onDragLeave={event => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+        setDragOver(false)
+      }}
+      onDrop={event => {
+        event.preventDefault()
+        setDragOver(false)
+        const historyImage = historyImageDragPayload(event.dataTransfer)
+        if (historyImage !== null && props.onHistoryImageDrop !== undefined) {
+          void props.onHistoryImageDrop(historyImage)
+          return
+        }
+        props.onAdd(Array.from(event.dataTransfer.files))
+      }}
       onPaste={event => { const files = clipboardImageFiles(event.clipboardData); if (files.length > 0) { event.preventDefault(); event.stopPropagation(); props.onAdd(files) } }}>
       <header className={css.header}><strong>{tt('edit.references')}</strong><span className={css.count} aria-live="polite">{tt('edit.addedCount', { count: props.images.length })}</span><button type="button" className={css.clear} disabled={props.images.length === 0 && !props.reading} onClick={props.onClear}>{tt('edit.clearAll')}</button></header>
       {props.images.length === 0 ? <button type="button" className={css.empty} onClick={() => input.current?.click()}><ImagePlus size={22} aria-hidden="true" /><span>{tt('edit.uploadMultiple')}</span></button> : <div className={css.grid}>
@@ -70,6 +101,7 @@ export function ReferenceImages(props: {
       </div>}
       <p className={css.hint} role={props.reading ? 'status' : undefined}>{props.reading ? tt('edit.reading') : tt('edit.multiHint')}</p>
       <p className={css.limits}>{tt('edit.limits', { count: limit })}</p>
+      {props.onHistoryImageDrop !== undefined ? <p className={css.historyHint} data-history-drop-hint="">{tt('edit.historyDropHint')}</p> : null}
       {props.notice ? <p className={css.notice} role="status">{props.notice}</p> : null}
       <input ref={input} className={css.file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" aria-label={tt('edit.uploadMultiple')} onChange={event => { props.onAdd(Array.from(event.target.files ?? [])); event.target.value = '' }} />
     </section>

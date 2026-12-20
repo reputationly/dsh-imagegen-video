@@ -38,6 +38,15 @@ export type ModelFamily =
   // 部署自家网关的 MiniMax-H3 图像：OpenAI 形状，但只认 `size` 且尺寸必须落在
   // 2K 计费档内（低于 2K 网关直接 400）。
   | 'h3-image'
+  // Design 2: structured-layout generation and single-reference editing.
+  // Its prompt is a Figma-style JSON document describing the full canvas.
+  | 'design-image'
+  // Qwen-Image-Pro: OpenAI-shaped text-to-image and multi-image editing.
+  // The MaaS gateway accepts the same multipart /images/edits shape as H3.
+  | 'qwen-image'
+  // Qwen-Image-Layered: decomposes one reference into ordered RGBA layers.
+  // It is edit-only and takes its own `layers` request field.
+  | 'image-layers'
   | 'unknown'
 
 /** Whether an id is still the one to reach for. */

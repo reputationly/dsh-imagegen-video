@@ -359,6 +359,7 @@ export const VOICE_API = {
   file: '/api/dsh-imagegen/voice/file',
   canvasImport: '/api/dsh-imagegen/voice/canvas-import',
   mixVideo: '/api/dsh-imagegen/voice/mix-video',
+  mixMusic: '/api/dsh-imagegen/voice/mix-music',
   voicesList: '/api/dsh-imagegen/voice/voices/list',
   voicesCreate: '/api/dsh-imagegen/voice/voices/create',
   voicesUpdate: '/api/dsh-imagegen/voice/voices/update',
@@ -897,13 +898,15 @@ export type StoredEntryMode = GenerateMode | 'video'
  *  - image     → image-to-video (one reference frame)
  *  - keyframe  → first/last frame interpolation (providers accepting both)
  *  - reference → one or more style/subject references (providers accepting several)
+ *  - upscale   → NOT a generation mode: send one source clip to RelayVSR and
+ *                get a 2× super-resolved copy (same duration/audio).
  *  - compose   → NOT a provider mode: labels a clip the host stitched together
  *                from other clips with ffmpeg, so the history can record where
  *                the bytes came from. It never reaches the generate route (whose
  *                mode whitelist would silently downgrade it) and no model
  *                catalog declares it, so it never becomes a studio tab.
  */
-export type VideoMode = 'text' | 'image' | 'keyframe' | 'reference' | 'compose'
+export type VideoMode = 'text' | 'image' | 'keyframe' | 'reference' | 'upscale' | 'compose'
 
 /** Request-shaping family a video model id routes through. */
 export type VideoModelFamily =
@@ -914,6 +917,9 @@ export type VideoModelFamily =
   // `metadata.src_ref_images`，时长 1–20 秒，2K 交付由网关侧的聚合模型
   // （生成 768P → 超分）完成。
   | 'h3-v2'
+  // 蒜狸 MaaS 的 RelayVSR：独立视频超分。提交体是 {model,prompt,metadata.video}
+  //（源视频先经 /ov/files 换签名 URL），轮询仍是 GET /videos/{id}。
+  | 'relayvsr'
   | 'unknown'
 
 /**
@@ -924,7 +930,7 @@ export type VideoModelFamily =
  * the union has to be able to name what they actually take. Families that do
  * not list it never see it — `normalizeVideoResolution` degrades it away.
  */
-export type VideoResolution = '480P' | '720P' | '768P' | '1080P'
+export type VideoResolution = '480P' | '720P' | '768P' | '1080P' | '2K'
 
 /** Aspect ratios the video panel offers; families narrow this themselves. */
 export const VIDEO_ASPECT_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const
@@ -1043,7 +1049,7 @@ export interface SpeechPostProcess {
 
 /** One queued speech render. Text may be chunked host-side; candidates are independent paid calls. */
 export interface SpeechGenerateRequest {
-  purpose: 'speak' | 'design' | 'clone-test' | 'drama-line'
+  purpose: 'speak' | 'design' | 'clone-test' | 'drama-line' | 'drama-final' | 'speech-bgm'
   model: SpeechModel
   text: string
   voiceId?: string
@@ -1061,6 +1067,10 @@ export interface SpeechGenerateRequest {
   projectId?: string
   lineId?: string
   role?: string
+  /** Roles present in an exported drama mix (final records only). */
+  roles?: string[]
+  /** Take ids locked into an exported drama mix, in timeline order. */
+  takeIds?: string[]
   /** 1-based position of the drama line, recorded on the auto-locked role reference. */
   lineNumber?: number
 }
@@ -1100,6 +1110,10 @@ export interface SpeechHistoryEntry {
   projectId?: string
   lineId?: string
   role?: string
+  /** Roles present in an exported drama mix (final records only). */
+  roles?: string[]
+  /** Take ids locked into an exported drama mix, in timeline order. */
+  takeIds?: string[]
   warnings?: string[]
 }
 
@@ -1210,7 +1224,7 @@ export interface VoiceDramaManifest {
 export type MusicPlay = 'song' | 'instrumental' | 'cover' | 'score' | 'video-bgm'
 
 /** The two user-facing cost/quality tiers for writing a song. */
-export type MusicTier = 'standard' | 'master'
+export type MusicTier = 'standard' | 'flash' | 'master'
 
 /**
  * The video a `video-bgm` request writes a score for.
@@ -1416,6 +1430,8 @@ export interface VideoGenerateRequest {
   firstFrame?: string
   /** Last frame as a data URL (keyframe mode). */
   lastFrame?: string
+  /** Source clip as a data URL for `upscale` mode (RelayVSR takes a URL or base64). */
+  sourceVideo?: string
   /** Original reference-image name, retained in the history entry. */
   refName?: string
   /** Channel this request targets (host falls back to the default). */
@@ -2888,7 +2904,11 @@ export interface CanvasSummary {
 
 /** Workflow metadata carried by generated results across task, history and gallery. */
 export interface EcommerceTaskMeta {
-  workflow?: 'ecommerce' | 'replica'
+  workflow?: 'ecommerce' | 'replica' | 'design' | 'layers'
+  /** Layer count for the `layers` workflow (2–10). */
+  layers?: number
+  /** Whether Qwen's own prompt enhancement was requested (default on). */
+  promptExtend?: boolean
   projectId?: string
   projectName?: string
   slotKey?: string
@@ -3072,6 +3092,8 @@ export interface GeneratedImage {
   mime: string
   /** Upstream revised prompt, when provided. */
   revisedPrompt?: string
+  /** Studio-assigned label for an image in a multi-image output (e.g. layer names). */
+  label?: string
 }
 
 /** Successful generate outcome. */
@@ -3214,6 +3236,8 @@ export interface HistoryImageRef {
   mime: string
   /** Upstream revised prompt, when provided. */
   revisedPrompt?: string
+  /** Studio-assigned label for a multi-image output (e.g. layer names). */
+  label?: string
 }
 
 /** A saved generation as the browser consumes it (metadata + served images). */

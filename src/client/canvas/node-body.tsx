@@ -664,6 +664,18 @@ return <>
         ? `${asset.name !== undefined && asset.name !== '' ? asset.name : S.fileKindLabel(fileKind)}${metadata.skill !== undefined ? ` · ${tt('canvas.skills.sourceBadge')}` : ''}`
         : S.fileKindLabel(fileKind)}
     </span>
+    {fileKind === 'audio' && hasFile ? <span
+      className={css.audioDragHandle}
+      data-audio-drag=""
+      draggable
+      title={tt('canvas.audioDragHint')}
+      onPointerDown={event => event.stopPropagation()}
+      onDragStart={event => {
+        event.stopPropagation()
+        event.dataTransfer.setData('application/x-dsh-imagegen-media', JSON.stringify({ kind: 'audio-node', assetId: asset?.assetId ?? '', title: node.title }))
+        event.dataTransfer.effectAllowed = 'copy'
+      }}
+    >{tt('canvas.audioDrag')}</span> : null}
     {hasFile && asset.bytes > 0 ? <span className={css.imageFooterSize}>{S.fileSizeLabel(asset.bytes)}</span> : null}
   </div> : null}
   {isSelected && !isSketch && !isPose

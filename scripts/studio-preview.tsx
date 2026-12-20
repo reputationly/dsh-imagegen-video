@@ -94,11 +94,15 @@ const CONFIG: ImageGenConfig = {
       { alias: 'gpt-image-2', id: 'gpt-image-2' },
       { alias: 'gpt-image-2-alt', id: 'gpt-image-2' },
     ],
-    videoModels: [{ alias: 'agnes-video-2.5-flash', id: 'agnes-video-2.5-flash' }],
+    videoModels: [
+      { alias: 'MiniMax H3 · 帧族（文生视频 / 首尾帧 / 续写）', id: 'minimax-h3-2k' },
+      { alias: 'MiniMax H3 · 参考族（参考图 / 参考视频）', id: 'minimax-h3-ref-2k' },
+      { alias: 'Agnes Video 2.5 Flash', id: 'agnes-video-2.5-flash' },
+    ],
   }],
   defaultChannelId: 'default',
   defaultModel: 'gpt-image-2',
-  defaultVideoModel: 'agnes-video-2.5-flash',
+  defaultVideoModel: 'MiniMax H3 · 帧族（文生视频 / 首尾帧 / 续写）',
   promptModel: 'deepseek-chat',
 }
 
@@ -200,8 +204,15 @@ const GATEWAY_SNAPSHOT: GatewayCatalogSnapshot = {
   image: [
     { model: 'gpt-image-2', label: 'GPT Image 2', isDefault: true },
     { model: 'gpt-image-2-alt', label: 'GPT Image 2 Alt', isDefault: false },
+    { model: 'design2', label: 'Design 2', isDefault: false },
+    { model: 'qwen-image-pro', label: 'Qwen Image Pro', isDefault: false },
+    { model: 'design-layer-2', label: 'Design Layer 2 · 图片分层', isDefault: false },
   ],
-  video: [{ model: 'agnes-video-2.5-flash', label: 'Agnes Video 2.5 Flash', isDefault: true }],
+  video: [
+    { model: 'minimax-h3-2k', label: 'MiniMax H3 · 帧族（文生视频 / 首尾帧 / 续写）', isDefault: true },
+    { model: 'minimax-h3-ref-2k', label: 'MiniMax H3 · 参考族（参考图 / 参考视频）', isDefault: false },
+    { model: 'agnes-video-2.5-flash', label: 'Agnes Video 2.5 Flash', isDefault: false },
+  ],
   music: [{ model: 'music2', label: 'Music', isDefault: true }],
 }
 
@@ -210,7 +221,23 @@ const GATEWAY_SNAPSHOT: GatewayCatalogSnapshot = {
 if (new URLSearchParams(window.location.search).get('music') === 'history') {
   const audio = { url: previewWavDataUri(1.2), mime: 'audio/wav', bytes: 19_244, duration: 53.8 }
   const masterAudio = { url: previewWavDataUri(1.2), mime: 'audio/wav', bytes: 19_244, duration: 151 }
+  const flashAudio = { url: previewWavDataUri(42.8), mime: 'audio/wav', bytes: 684_844, duration: 42.8 }
   musicHistory = [
+    {
+      id: 'preview-music-entry-flash',
+      createdAt: Date.now() - 1000 * 60 * 4,
+      title: '夏日晚风',
+      play: 'song',
+      tier: 'flash',
+      prompt: '温暖轻快的独立民谣，木吉他，夏日晚风，中文女声，温柔而松弛',
+      lyrics: '[Verse]\n晚风穿过回家的路口\n把一天的疲惫轻轻吹走\n[Chorus]\n我们慢慢走 不急着回头\n把夏夜唱成温柔',
+      durationSeconds: 42.8,
+      channel: 'MaaS',
+      model: 'ace-music-flash',
+      priceCny: 0.3,
+      audios: [flashAudio],
+      upstreamTaskId: 'preview-upstream-flash',
+    },
     {
       id: 'preview-music-entry-1',
       createdAt: Date.now() - 1000 * 60 * 12,

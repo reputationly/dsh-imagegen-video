@@ -996,8 +996,8 @@ await check('W1-W3 a finished studio clip lands a referenced node and states are
     })
     // ------------------------------------------------- W1 studio clip actions
     const videoTab = [...view.querySelectorAll('[role="tablist"] button')]
-      .find(button => button.textContent?.includes('生视频'))
-    assert.ok(videoTab !== undefined, 'the studio offers the video tab')
+      .find(button => (button.textContent ?? '').trim() === '视频')
+    assert.ok(videoTab !== undefined, 'the primary nav offers the video tab')
     videoTab.click()
     await waitForSelector(view, '[id="dsh-video-prompt"]')
     assert.ok(
@@ -1220,13 +1220,13 @@ await check('SB1-SB4 the storyboard board renders and hands its clips to the sti
 
   await nameBoardModel('minimax-h3-2k')
   assert.deepEqual(optionValues(), ['3', '5', '10', '15'], 'SB6: the h3 family drops every length but 5 / 10 / 15, keeping the saved 3 s visible')
-  // 同一次收窄也发生在分辨率上：h3 只有 768P 一档（2K 由网关侧超分），所以板子上
-  // 的分辨率选择器只剩它一个。这就是「目录真的传到了板子上」的信号。
+  // 同一次收窄也发生在分辨率上：h3 提供 768P 与 2K（2K 由网关侧超分），
+  // 手写通用的 1080P 不在选项里。这就是「目录真的传到了板子上」的信号。
   const resolutionPicker = () => [...boardEl().querySelectorAll('select')]
     .find(select => select.getAttribute('aria-label') === '分辨率')
   const tiers = () => [...(resolutionPicker()?.options ?? [])].map(option => option.value)
   // 已存的 720P 同样作为一项保留（文档必须显示将要发出的值），模型的档位排在它后面。
-  assert.deepEqual(tiers(), ['720P', '768P'], 'SB6: the board follows the 768P-only model it will actually run on, keeping the saved 720P visible')
+  assert.deepEqual(tiers(), ['720P', '768P', '2K'], 'SB6: the board follows the h3 model it will actually run on, keeping the saved 720P visible')
 
   // 清空字段后选择权交回给 composer 的模型。fixture 默认的 agnes 归到通用族，
   // 没有声明时长与档位，于是编辑部的完整列表与通用族的三个档位都回来——这条 fallback

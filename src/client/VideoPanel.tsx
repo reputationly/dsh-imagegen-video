@@ -35,12 +35,23 @@ const POLL_INTERVAL_MS = 5_000
 /** Restrict an extension to the image formats the host accepts as a frame. */
 const FRAME_ACCEPT = 'image/png,image/jpeg,image/webp'
 
+/** RelayVSR takes finished video files. The 15 MiB ceiling keeps the base64
+ *  request under the host's 24 MiB JSON budget without compression. */
+const UPSCALE_ACCEPT = 'video/mp4,video/webm,video/quicktime,video/x-matroska'
+const UPSCALE_SOURCE_MAX_BYTES = 15 * 1024 * 1024
+
 /** Resolution tiers offered in the UI (narrowed per model by the engine). */
 
 /** One picked reference frame staged in the panel. */
 interface FrameDraft {
   dataUrl: string
   name: string
+}
+
+/** One picked source clip staged for RelayVSR super-resolution. */
+interface UpscaleSourceDraft extends FrameDraft {
+  bytes: number
+  duration?: number
 }
 
 /** Read one file into a data URL, rejecting anything the host cannot send. */
@@ -56,6 +67,28 @@ function readFrame(file: File): Promise<FrameDraft> {
       const result = typeof reader.result === 'string' ? reader.result : ''
       if (result === '') { reject(new Error(tt('image.readFailed'))); return }
       resolve({ dataUrl: result, name: file.name })
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+/** Read one finished video file into a data URL for the host-side /ov/files upload. */
+function readUpscaleSource(file: File): Promise<UpscaleSourceDraft> {
+  return new Promise((resolve, reject) => {
+    if (!/^(?:video\/mp4|video\/webm|video\/quicktime|video\/x-matroska)$/.test(file.type)) {
+      reject(new Error(tt('video.upscale.invalidType')))
+      return
+    }
+    if (file.size <= 0 || file.size > UPSCALE_SOURCE_MAX_BYTES) {
+      reject(new Error(tt('video.upscale.fileTooLarge')))
+      return
+    }
+    const reader = new FileReader()
+    reader.onerror = () => { reject(new Error(tt('image.readFailed'))) }
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : ''
+      if (result === '') { reject(new Error(tt('image.readFailed'))); return }
+      resolve({ dataUrl: result, name: file.name, bytes: file.size })
     }
     reader.readAsDataURL(file)
   })
@@ -108,6 +141,8 @@ export interface VideoPanelProps {
    * agree on task state.
    */
   tasks?: VideoTaskSummary[]
+  /** Stored clips the user may choose as an upscale source. */
+  videoHistory?: VideoHistoryEntry[]
   /**
    * Re-read the queue after this tab mutates it (submit / cancel / retry).
    * Required in controlled mode: when the parent supplies `tasks` it also owns
@@ -160,6 +195,10 @@ export function VideoPanel(props: VideoPanelProps) {
   const [reference, setReference] = useState<FrameDraft | null>(null)
   const [firstFrame, setFirstFrame] = useState<FrameDraft | null>(null)
   const [lastFrame, setLastFrame] = useState<FrameDraft | null>(null)
+  /** RelayVSR source clip: valued in memory only and scrubbed from task summaries. */
+  const [upscaleSource, setUpscaleSource] = useState<UpscaleSourceDraft | null>(null)
+  const [upscaleLoading, setUpscaleLoading] = useState(false)
+  const [upscaleHistoryId, setUpscaleHistoryId] = useState('')
   // Task state is owned either by this tab (standalone) or by the parent (a
   // single shared poller). `refreshTasks` is the one way mutations push a new
   // list, so neither owner can end up with a stale fork of the other's state.
@@ -198,6 +237,7 @@ export function VideoPanel(props: VideoPanelProps) {
   const referenceInput = useRef<HTMLInputElement | null>(null)
   const firstInput = useRef<HTMLInputElement | null>(null)
   const lastInput = useRef<HTMLInputElement | null>(null)
+  const upscaleInput = useRef<HTMLInputElement | null>(null)
 
   // Keep the selected model valid as channels change (a channel may be removed
   // or its video catalog emptied while the panel stays open). Resolution keeps
@@ -254,8 +294,10 @@ export function VideoPanel(props: VideoPanelProps) {
   // provider will reject (e.g. wan2.2-t2v is text-only).
   const availableModes = useMemo<VideoMode[]>(() => {
     if (model === '') return ['text']
-    const supported = catalog.modes
-    return supported.length === 0 ? ['text'] : supported
+    const supported: VideoMode[] = catalog.modes.length === 0 ? ['text'] : [...catalog.modes]
+    // RelayVSR is a gateway capability rather than a picker row in the host's
+    // video catalog; expose it as its own mode for every selected channel.
+    return supported.includes('upscale') ? supported : [...supported, 'upscale']
   }, [model, catalog.modes])
 
   useEffect(() => {
@@ -322,10 +364,13 @@ export function VideoPanel(props: VideoPanelProps) {
   // Every image-bearing mode needs its frame before submit. `reference` was
   // missing from this guard while the hint text already told the user it needed
   // one, so the button stayed enabled and the provider rejected the call.
-  const canGenerate = model !== '' && !unknownModel && prompt.trim() !== '' && !busy
-    && (mode !== 'image' || reference !== null)
-    && (mode !== 'reference' || reference !== null)
-    && (mode !== 'keyframe' || firstFrame !== null)
+  const upscaleMode = mode === 'upscale'
+  const canGenerate = upscaleMode
+    ? !busy && !upscaleLoading && upscaleSource !== null
+    : model !== '' && !unknownModel && prompt.trim() !== '' && !busy
+      && (mode !== 'image' || reference !== null)
+      && (mode !== 'reference' || reference !== null)
+      && (mode !== 'keyframe' || firstFrame !== null)
 
   /**
    * Why the generate button is disabled, in the same order as the guard above.
@@ -336,6 +381,11 @@ export function VideoPanel(props: VideoPanelProps) {
    */
   const generateBlockedReason = (): string => {
     if (busy) return tt('video.generating')
+    if (upscaleMode) {
+      if (upscaleLoading) return tt('video.upscale.reading')
+      if (upscaleSource === null) return tt('video.upscale.needSource')
+      return tt('video.upscale.action')
+    }
     if (model === '') return tt('video.noModel')
     if (unknownModel) return tt('video.unsupportedModel')
     if (prompt.trim() === '') return tt('canvas.videoNeedPrompt')
@@ -355,27 +405,45 @@ export function VideoPanel(props: VideoPanelProps) {
    */
   const previewMatchesInput = preview !== null && previewFor === prompt.trim()
 
-  const buildRequest = (): VideoGenerateRequest => ({
-    mode,
-    model,
-    // Name the channel explicitly: without it the host resolves the alias to the
-    // first channel that happens to configure it, which may be a different
-    // channel (different upstream id, different key) than the one picked here.
-    ...choice.channelId === '' ? {} : { channelId: choice.channelId },
-    prompt: prompt.trim(),
-    aspectRatio,
-    resolution,
-    seconds,
-    ...planFirst ? { plan: true } : {},
-    // A previewed plan is sent back so the render matches what the user saw:
-    // the chat model is not deterministic, so planning again would submit a
-    // different prompt than the one on screen.
-    ...planFirst && preview !== null && previewMatchesInput ? { planPreview: preview } : {},
-    ...mode === 'image' && reference !== null ? { image: reference.dataUrl, refName: reference.name } : {},
-    ...mode === 'reference' && reference !== null ? { image: reference.dataUrl, refName: reference.name } : {},
-    ...mode === 'keyframe' && firstFrame !== null ? { firstFrame: firstFrame.dataUrl } : {},
-    ...mode === 'keyframe' && lastFrame !== null ? { lastFrame: lastFrame.dataUrl } : {},
-  })
+  const buildRequest = (): VideoGenerateRequest => {
+    const channelId = choice.channelId === '' ? options.defaultChannelId ?? '' : choice.channelId
+    if (mode === 'upscale') {
+      // RelayVSR is not a host-catalog row: it is a fixed gateway capability.
+      // The explicit channel id still owns the credential; the model id itself
+      // is what the host's videoChannel lookup maps into this protocol family.
+      return {
+        mode: 'upscale',
+        model: 'relayvsr',
+        ...channelId === '' ? {} : { channelId },
+        prompt: tt('video.upscale.prompt'),
+        aspectRatio,
+        resolution: '2K',
+        seconds: upscaleSource?.duration ?? seconds,
+        ...upscaleSource === null ? {} : { sourceVideo: upscaleSource.dataUrl, refName: upscaleSource.name },
+      }
+    }
+    return {
+      mode,
+      model,
+      // Name the channel explicitly: without it the host resolves the alias to the
+      // first channel that happens to configure it, which may be a different
+      // channel (different upstream id, different key) than the one picked here.
+      ...channelId === '' ? {} : { channelId },
+      prompt: prompt.trim(),
+      aspectRatio,
+      resolution,
+      seconds,
+      ...planFirst ? { plan: true } : {},
+      // A previewed plan is sent back so the render matches what the user saw:
+      // the chat model is not deterministic, so planning again would submit a
+      // different prompt than the one on screen.
+      ...planFirst && preview !== null && previewMatchesInput ? { planPreview: preview } : {},
+      ...mode === 'image' && reference !== null ? { image: reference.dataUrl, refName: reference.name } : {},
+      ...mode === 'reference' && reference !== null ? { image: reference.dataUrl, refName: reference.name } : {},
+      ...mode === 'keyframe' && firstFrame !== null ? { firstFrame: firstFrame.dataUrl } : {},
+      ...mode === 'keyframe' && lastFrame !== null ? { lastFrame: lastFrame.dataUrl } : {},
+    }
+  }
 
   /**
    * Show what the planner would send, without spending a render.
@@ -384,7 +452,7 @@ export function VideoPanel(props: VideoPanelProps) {
    * the previewed inputs no longer match what the composer holds.
    */
   const previewPlan = (): void => {
-    if (!canGenerate) return
+    if (!canGenerate || upscaleMode) return
     setPlanning(true)
     setError(null)
     void api.videoPlan(buildRequest())
@@ -413,6 +481,58 @@ export function VideoPanel(props: VideoPanelProps) {
       else setLastFrame(draft)
       setError(null)
     }).catch(err => { setError(err instanceof Error ? err.message : String(err)) })
+  }
+
+  /** Stage one upscale source and jump to the only mode that can use it. */
+  const adoptUpscaleSource = (draft: UpscaleSourceDraft): void => {
+    setUpscaleSource(draft)
+    setUpscaleHistoryId('')
+    setMode('upscale')
+    setError(null)
+  }
+
+  const pickUpscaleFile = (file: File | undefined): void => {
+    if (file === undefined) return
+    setUpscaleLoading(true)
+    setError(null)
+    void readUpscaleSource(file)
+      .then(adoptUpscaleSource)
+      .catch(err => { setError(err instanceof Error ? err.message : String(err)) })
+      .finally(() => { setUpscaleLoading(false) })
+  }
+
+  /**
+   * Fetch one already-served clip and stage it for upscaling.
+   *
+   * The bytes never go straight from a CDN URL to RelayVSR: this same function
+   * feeds the task-card action and the history picker, and the host parks the
+   * data URL in /ov/files before submitting `metadata.video`.
+   */
+  const loadUpscaleClip = async (url: string, title: string, duration?: number): Promise<void> => {
+    if (url === '' || upscaleLoading) return
+    setUpscaleLoading(true)
+    setError(null)
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(tt('video.upscale.readFailed'))
+      const blob = await response.blob()
+      const mime = blob.type.split(';')[0]?.trim() || 'video/mp4'
+      const extension = mime === 'video/webm' ? 'webm' : mime === 'video/quicktime' ? 'mov' : mime === 'video/x-matroska' ? 'mkv' : 'mp4'
+      const base = title.trim().replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 32) || 'video'
+      const draft = await readUpscaleSource(new File([blob], `${base}.${extension}`, { type: mime }))
+      adoptUpscaleSource(duration === undefined ? draft : { ...draft, duration })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setUpscaleLoading(false)
+    }
+  }
+
+  const pickUpscaleHistory = (id: string): void => {
+    setUpscaleHistoryId(id)
+    const entry = props.videoHistory?.find(candidate => candidate.id === id)
+    const clip = entry?.videos[0]
+    if (clip !== undefined) void loadUpscaleClip(clip.url, entry!.prompt, clip.duration)
   }
 
   const cancel = (id: string): void => {
@@ -511,17 +631,74 @@ export function VideoPanel(props: VideoPanelProps) {
 
       <div className={css.videoBody}>
         <section className={css.videoComposer}>
-          <label className={css.videoLabel} htmlFor="dsh-video-prompt">{tt('video.promptTitle')}</label>
-          <textarea
-            id="dsh-video-prompt"
-            className={css.videoPrompt}
-            value={prompt}
-            onChange={event => { setPrompt(event.target.value) }}
-            placeholder={tt('video.promptPlaceholder')}
-            rows={5}
-          />
+          {!upscaleMode ? (
+            <>
+              <label className={css.videoLabel} htmlFor="dsh-video-prompt">{tt('video.promptTitle')}</label>
+              <textarea
+                id="dsh-video-prompt"
+                className={css.videoPrompt}
+                value={prompt}
+                onChange={event => { setPrompt(event.target.value) }}
+                placeholder={tt('video.promptPlaceholder')}
+                rows={5}
+              />
+            </>
+          ) : (
+            <div className={css.videoUpscale} data-video-upscale-panel="">
+              <span className={css.videoLabel}>{tt('video.upscale.sourceLabel')}</span>
+              {upscaleSource === null ? (
+                <button
+                  type="button"
+                  className={css.videoPick}
+                  data-video-upscale-pick=""
+                  disabled={upscaleLoading}
+                  onClick={() => { upscaleInput.current?.click() }}
+                >
+                  {upscaleLoading ? tt('video.upscale.reading') : tt('video.upscale.pick')}
+                </button>
+              ) : (
+                <div className={css.videoUpscalePreview}>
+                  <video className={css.videoPlayer} src={upscaleSource.dataUrl} controls preload="metadata" />
+                  <div className={css.videoUpscaleMeta}>
+                    <span>{upscaleSource.name}</span>
+                    <span>{(upscaleSource.bytes / (1024 * 1024)).toFixed(1)} MB</span>
+                    <button type="button" onClick={() => { setUpscaleSource(null) }}>{tt('video.clearImage')}</button>
+                  </div>
+                </div>
+              )}
+              <input
+                ref={upscaleInput}
+                data-video-upscale-file=""
+                type="file"
+                accept={UPSCALE_ACCEPT}
+                hidden
+                onChange={event => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ''
+                  pickUpscaleFile(file)
+                }}
+              />
+              {(props.videoHistory?.length ?? 0) > 0 ? (
+                <label className={css.videoParam}>
+                  <span className={css.videoLabel}>{tt('video.upscale.fromHistory')}</span>
+                  <Select
+                    className={css.videoSelect}
+                    value={upscaleHistoryId}
+                    aria-label={tt('video.upscale.fromHistory')}
+                    onChange={pickUpscaleHistory}
+                  >
+                    <option value="">{tt('video.upscale.historyPlaceholder')}</option>
+                    {props.videoHistory?.slice(0, 30).map(entry => (
+                      <option key={entry.id} value={entry.id}>{(entry.prompt || entry.model).slice(0, 42)}</option>
+                    ))}
+                  </Select>
+                </label>
+              ) : null}
+              <p className={css.videoHint}>{tt('video.upscale.hint')}</p>
+            </div>
+          )}
 
-          {mode !== 'text' ? (
+          {mode !== 'text' && !upscaleMode ? (
             <div className={css.videoFrames}>
               <div className={css.videoFrameSlot}>
                 <span className={css.videoLabel}>
@@ -588,7 +765,7 @@ export function VideoPanel(props: VideoPanelProps) {
 
           {frameHint !== '' ? <p className={css.videoHint}>{frameHint}</p> : null}
 
-          <div className={css.videoParams}>
+          {!upscaleMode ? (<div className={css.videoParams}>
             <div className={css.videoParam}>
               <span className={css.videoLabel}>{tt('video.model')}</span>
               <Select
@@ -642,11 +819,11 @@ export function VideoPanel(props: VideoPanelProps) {
                 ))}
               </div>
             </div>
-          </div>
+          </div>) : null}
 
           {error !== null ? <div className={css.videoError}><ErrorDetail message={error} summary={tt('video.failed')} /></div> : null}
 
-          <div className={css.videoPlanBar}>
+          {!upscaleMode ? (<div className={css.videoPlanBar}>
             <button
               type="button"
               className={css.videoPlanToggle}
@@ -665,9 +842,9 @@ export function VideoPanel(props: VideoPanelProps) {
               {planning ? tt('video.planning') : tt('video.planPreview')}
             </button>
             <span className={css.videoHint}>{tt('video.planHint')}</span>
-          </div>
+          </div>) : null}
 
-          {preview !== null ? (
+          {!upscaleMode && preview !== null ? (
             <div className={css.videoPlanPreview} data-video-plan-preview="">
               <div className={css.videoPlanHead}>
                 <strong>{tt('video.planTitle')}</strong>
@@ -708,9 +885,9 @@ export function VideoPanel(props: VideoPanelProps) {
               title={canGenerate ? undefined : generateBlockedReason()}
               onClick={generate}
             >
-              {busy ? tt('video.generating') : tt('video.generate')}
+              {busy ? tt('video.generating') : upscaleMode ? tt('video.upscale.action') : tt('video.generate')}
             </button>
-            <span className={css.videoHint}>{tt('video.pollNote')}</span>
+            <span className={css.videoHint}>{upscaleMode ? tt('video.upscale.pollNote') : tt('video.pollNote')}</span>
           </div>
         </section>
 
@@ -788,6 +965,15 @@ export function VideoPanel(props: VideoPanelProps) {
                         onClick={() => { setPreviewClip({ ...clip, title }) }}
                       >
                         {tt('canvas.videoPreview')}
+                      </button>
+                      <button
+                        type="button"
+                        data-video-upscale=""
+                        disabled={upscaleLoading}
+                        title={tt('video.upscale.action')}
+                        onClick={() => { void loadUpscaleClip(clip.url, title, clip.duration) }}
+                      >
+                        {upscaleLoading ? tt('video.upscale.reading') : tt('video.upscale.button')}
                       </button>
                       {props.onAddToCanvas !== undefined ? <button
                         type="button"

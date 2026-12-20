@@ -28,9 +28,11 @@
    顶层 `image` / `images` 在网关里是「首帧/尾帧」；参考族的素材必须放
    `metadata.src_ref_images`，否则会被当成首帧，画面完全不同。参考图上限 9 张。
 
-3. **分辨率只有 768P。**
-   2K 是网关照聚合模型（`minimax-h3-2k` / `minimax-h3-ref-2k`）在服务端做的
-   「生成 768P + RelayVSR 超分」，客户端传 2K 没有意义，传了反而会被拒。
+3. **768P 原生，2K 是网关侧超分。**
+   聚合模型（`minimax-h3-2k` / `minimax-h3-ref-2k`）的原生渲染是 768P；把
+   `metadata.resolution` 设为 `2K` 会让网关走「生成 768P + RelayVSR 超分」。
+   2026-12-19 实测 `minimax-h3-2k` + `resolution:2K` 返回 2688×1536 的 HEVC
+   成片，因此这是可选择的真实档位，不是只换标签。
 
 ## 参考素材上传
 
@@ -46,6 +48,15 @@
 | 生图（自动定画幅） | `minimax-h3-image-enhanced` | qwen3.8 提示词增强 → `minimax-h3-image` |
 | 视频 FL2VA | `minimax-h3-2k` | `minimax-h3-fl2va`（768P）→ 超分 2K |
 | 视频 Ref2VA | `minimax-h3-ref-2k` | `minimax-h3-ref2va`（768P）→ 超分 2K |
+
+## 独立视频超分（RelayVSR）
+
+`GET /v1/models` 里有 `relayvsr`，但能力快照不列出它。直接走统一任务接口：
+
+- `POST /v1/videos`，body 为 `{ model: "relayvsr", prompt, metadata: { video: <签名URL> } }`；没有 `duration`，输出保持源时长与音轨，默认宽高 ×2。
+- 源视频先 `POST /v1/ov/files`（multipart 字段 `file`）换签名 URL。
+- 同一个 `GET /v1/videos/{id}` 轮询，完成后的成片在 `metadata.url`。
+- 实测 640×360、2 秒的 H.264 源片，约 40 秒后得到 1280×720、2 秒的 HEVC 成片；`sr_ratio`/`target_size` 的额外字段没有改变默认 2× 输出，因此插件只发送已验证的字段。
 
 注意：聚合模型名要在令牌白名单里，否则网关会 404（它没有渠道 ability，
 展开发生在白名单校验之后）。

@@ -1077,6 +1077,17 @@ const chatStub = {
   label: () => 'chat-test',
   async complete({ system, content }) {
     if (system.includes('图层拆解')) return visionReply
+    if (system.includes('Figma-style caption')) {
+      return '```json\n' + JSON.stringify({
+        canvas_settings: { aspect_ratio: '1:1', ambient_lighting: 'soft studio light', image_style: 'modern poster' },
+        layers: [{
+          description: 'Centered headline reading "精确生图" on a cream background.',
+          coordinates: 'cx: 0.500, cy: 0.500, w: 0.700, h: 0.200',
+          hierarchy_and_relation: 'topmost text block',
+          color_specs: ['#F5EAD7', '#111111'],
+        }],
+      }) + '\n```'
+    }
     const asked = typeof content === 'string'
       ? content
       : content.map(part => part.type === 'text' ? part.text : '').join('')
@@ -1427,6 +1438,12 @@ await check("C0b prompt enhance strips a reasoning model's think blocks", async 
   const polished = await post('/api/dsh-imagegen/prompt-enhance', { prompt: 'clean please', mode: 'polish' })
   assert.equal(polished.body.ok, true)
   assert.equal(polished.body.prompt, 'A calm meadow under morning light.')
+  const designed = await post('/api/dsh-imagegen/prompt-enhance', { prompt: '精确版式海报', mode: 'design', aspectRatio: '16:9' })
+  assert.equal(designed.body.ok, true, JSON.stringify(designed.body))
+  const layout = JSON.parse(designed.body.prompt)
+  assert.equal(layout.canvas_settings.aspect_ratio, '16:9', 'the requested aspect ratio overrides the rewriter suggestion')
+  assert.equal(layout.layers.length, 1)
+  assert.ok(layout.layers[0].description.includes('精确生图'))
 })
 
 await check('C0c canvas layer decomposition parses a fenced vision plan and clamps it', async () => {

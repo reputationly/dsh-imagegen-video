@@ -219,6 +219,28 @@ function durationOf(value: unknown): number | undefined {
   return undefined
 }
 
+/** ACE-Music-Flash answers with a 48 kHz stereo WAV and no duration metadata.
+ *  Read the standard RIFF chunks so the result row can still show its real
+ *  length (and not the requested target, which the engine treats as a hint). */
+function wavDurationOf(bytes: Buffer): number | undefined {
+  if (bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') return undefined
+  let offset = 12
+  let byteRate = 0
+  let dataBytes = 0
+  while (offset + 8 <= bytes.length) {
+    const id = bytes.toString('ascii', offset, offset + 4)
+    const size = bytes.readUInt32LE(offset + 4)
+    if (id === 'fmt ' && size >= 16 && offset + 24 <= bytes.length) byteRate = bytes.readUInt32LE(offset + 16)
+    if (id === 'data') dataBytes = Math.min(size, Math.max(0, bytes.length - offset - 8))
+    const next = offset + 8 + size + (size % 2)
+    if (next <= offset) break
+    offset = next
+  }
+  if (byteRate <= 0 || dataBytes <= 0) return undefined
+  const duration = dataBytes / byteRate
+  return Number.isFinite(duration) && duration > 0 ? duration : undefined
+}
+
 function resolveResultUrl(apiUrl: string, value: string): string {
   if (/^https?:\/\//i.test(value)) return value
   try {
@@ -412,11 +434,12 @@ export async function generateMusic(upstream: MusicUpstreamConfig, request: Musi
       if (sourceUrl === '') throw new MusicGenError('任务已完成，但响应里没有音频地址', 'missing-result-url')
       const absolute = resolveResultUrl(upstream.apiUrl, sourceUrl)
       const audio = await downloadAudio(absolute, upstream, { ...request, upstream: decision.model }, signal)
+      const durationSeconds = durationOf(payload) ?? wavDurationOf(audio.bytes)
       return {
-        audios: [{ ...audio, ...durationOf(payload) === undefined ? {} : { duration: durationOf(payload) } }],
+        audios: [{ ...audio, ...durationSeconds === undefined ? {} : { duration: durationSeconds } }],
         ...scoreAbcOf(payload) === undefined ? {} : { scoreAbc: scoreAbcOf(payload) },
         remoteTaskId,
-        ...durationOf(payload) === undefined ? {} : { durationSeconds: durationOf(payload) },
+        ...durationSeconds === undefined ? {} : { durationSeconds },
       }
     }
     if (['failed', 'failure', 'error', 'cancelled', 'canceled'].includes(status)) {

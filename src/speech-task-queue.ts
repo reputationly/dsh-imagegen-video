@@ -61,7 +61,7 @@ export class SpeechTaskQueue {
           status: 'unknown',
           createdAt: row.createdAt,
           finishedAt: Date.now(),
-          error: '宿主在语音合成进行中退出；结果未知，可能已扣费',
+          error: '宿主在语音合成进行中退出；结果未知，请先查看历史，以免重复生成',
         })
         restored += 1
       }
@@ -110,7 +110,7 @@ export class SpeechTaskQueue {
       task.finishedAt = Date.now()
     } else if (task.status === 'running') {
       task.status = 'unknown'
-      task.error = '已请求取消；语音请求可能已发送到网关，结果未知，可能已扣费'
+      task.error = '已请求取消；语音请求可能已发送到网关，结果未知，请先查看历史，以免重复生成'
       task.finishedAt = Date.now()
       this.controllers.get(id)?.abort()
     }
@@ -170,7 +170,7 @@ export class SpeechTaskQueue {
         const unknown = error !== null && typeof error === 'object' && (error as { unknownOutcome?: unknown }).unknownOutcome === true
         task.status = unknown ? 'unknown' : 'failed'
         task.error = unknown
-          ? `结果未知，可能已扣费：${error instanceof Error ? error.message : String(error)}`
+          ? `结果未知，请先查看历史，以免重复生成：${error instanceof Error ? error.message : String(error)}`
           : error instanceof Error ? error.message : String(error)
         task.finishedAt = Date.now()
       }

@@ -1,0 +1,37 @@
+最终全量验收 · 自动化测试摘要
+验收时间：2026-12-20 00:19 Asia/Singapore（补充 U11 后复核）
+
+command: pnpm test
+exit code: 0
+chained commands: 82
+PASS lines: 945
+FAIL lines: 0
+
+command: pnpm run typecheck
+exit code: 0
+
+client build / host build: passed (included in pnpm test)
+studio:preview build: passed
+headless Chrome screenshots: 10
+
+last checks:
+PASS  U7 exact design expands a brief into editable layout JSON and submits Design 2
+PASS  U8 image layers takes one reference, a layer count and renders the labelled RGBA layers
+PASS  U9 video super-resolution stages a local clip and submits RelayVSR in upscale mode
+PASS  U10 the grouped primary nav returns to the last image playbook and keeps its secondary tabs
+PASS  U11 an image-history row drags into 参考图片 and respects the selected model cap
+
+Music additions included in this run:
+PASS  M3b ace-music-flash submits its caption/lyrics contract and reads a WAV result length
+PASS  M11b the real submit route accepts the fast-song tier and attaches its price
+PASS  M8 the fast-song tier is selectable and submits the flash route without exposing the engine name
+
+PANEL INTERACTION CHECK OK
+PNPM_TEST_EXIT=0
+
+Notes:
+- The suite includes build, repository/contract checks, all canvas/media/workflow smoke checks,
+  UI contracts, layout verification, and U1–U10 panel interactions.
+- Screenshots were rendered from the current built panels with real DSH theme tokens; the
+  preview data is a fixture. Real MaaS image/video results are shown separately in
+  11-live-maas-results.jpg.

@@ -63,7 +63,7 @@ function startUpstream() {
     // Nbility's media storage: reference frames must become public HTTPS URLs
     // before they can be submitted, so a family that needs that leg has to have
     // a place to park the bytes here (#minimax).
-    if (req.method === 'POST' && url.pathname === '/v1/media/uploads') {
+    if (req.method === 'POST' && (url.pathname === '/v1/media/uploads' || url.pathname === '/v1/ov/files')) {
       const chunks = []
       req.on('data', chunk => chunks.push(chunk))
       req.on('end', () => {
@@ -90,7 +90,7 @@ function startUpstream() {
         }
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({
-          url: `https://media.example.test/${state.uploads.length}.png`,
+          url: `https://media.example.test/${state.uploads.length}.${url.pathname === '/v1/ov/files' ? 'mp4' : 'png'}`,
           expires_at: Math.floor(Date.now() / 1000) + 3600,
         }))
       })
@@ -421,6 +421,41 @@ await check('V2 the runtime persists a clip and the store serves it', async () =
     // Path traversal must not resolve.
     assert.equal(await host.readVideoFile('../index.json'), undefined, 'a traversal name is rejected')
     assert.equal(await host.readVideoFile('nope.txt'), undefined, 'a non-video extension is rejected')
+  } finally {
+    await upstream.close()
+  }
+})
+
+await check('V13 RelayVSR upscale runs through the runtime and persists an upscale entry', async () => {
+  const upstream = await startUpstream()
+  upstream.state.script = {
+    submit: { id: 'vid_sr_1', status: 'queued' },
+    polls: [{ status: 'completed', progress: 100, metadata: { url: `http://127.0.0.1:${upstream.port}/upscaled.mp4` } }],
+  }
+  try {
+    const runtime = new host.ImageGenerationRuntime(() => ({
+      channels: [{
+        id: 'upscale', preset: '', name: 'UpscaleChannel', apiUrl: upstream.base, apiKey: 'sk-test', apiUrlFull: false,
+        models: [], videoModels: [{ alias: 'relayvsr', id: 'relayvsr' }],
+      }],
+      defaultChannelId: 'upscale',
+    }))
+    const result = await runtime.runVideo({
+      mode: 'upscale', model: 'relayvsr', prompt: '超分这段视频', aspectRatio: '16:9', resolution: '2K', seconds: 5,
+      sourceVideo: `data:video/mp4;base64,${MP4.toString('base64')}`,
+    })
+    assert.equal(result.videos.length, 1)
+    assert.equal(result.videos[0].mime, 'video/mp4')
+    const sent = upstream.state.submits.at(-1).body
+    assert.equal(sent.model, 'relayvsr')
+    assert.equal(sent.metadata.video, 'https://media.example.test/1.mp4', 'the source clip is uploaded before submit')
+    assert.equal(sent.prompt, '超分这段视频')
+    const entry = (await host.listVideoHistory()).find(candidate => candidate.id === result.history[0].id)
+    assert.ok(entry !== undefined)
+    assert.equal(entry.mode, 'upscale')
+    assert.equal(entry.model, 'relayvsr')
+    assert.equal(entry.resolution, '2K')
+    assert.equal(entry.prompt, '超分这段视频')
   } finally {
     await upstream.close()
   }

@@ -368,9 +368,9 @@ try {
         }
         report.push(`  shot: ${file}`)
 
-        // The interaction battery, once, at the user's own viewport: drawer,
-        // menu, tabs, song/score mutual exclusion, and the negative control
-        // that proves the removed karaoke sync is really gone.
+        // The interaction battery, once, at the user's own viewport: menu,
+        // tabs and song/score mutual exclusion. History lives in the shared
+        // rail owned by the parent now; smoke-panel-interactions covers picks.
         if (fixture.name === 'selected' && viewport.name === '860x450') {
           const interaction = { failures: [] }
           const snap = async expression => page.evaluate(expression)
@@ -394,35 +394,6 @@ try {
             const t1 = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
             if (t1 - t0 < 0.6) interaction.failures.push('play clicked but the clock barely moved: ' + t0 + ' -> ' + t1)
 
-            // --- drawer: opens from the header button, closes on item select.
-            await snap(`document.querySelector('[data-history-open]').click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
-            if ((await snap(`document.querySelector('[data-history-drawer]') !== null`)) !== true) {
-              interaction.failures.push('the history drawer did not open from the header button')
-            }
-            const drawerFocused = await snap(`document.activeElement !== null && document.querySelector('[data-history-drawer]').contains(document.activeElement)`)
-            if (!drawerFocused) interaction.failures.push('focus did not move into the drawer when it opened')
-            // select the second entry: the stage title switches and the drawer closes
-            await snap(`document.querySelectorAll('[data-history-item]')[1].click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
-            if ((await snap(`document.querySelector('[data-history-drawer]')`)) !== null) {
-              interaction.failures.push('the drawer stayed open after selecting an entry')
-            }
-            const heading = await snap(`document.querySelector('[class*="_stageTitle"]')?.textContent ?? ''`)
-            if (!heading.includes('半夜便利店')) interaction.failures.push('selecting the second history entry did not switch the stage title (got "' + heading + '")')
-            const focusBack = await snap(`document.activeElement === document.querySelector('[data-history-open]')`)
-            if (!focusBack) interaction.failures.push('focus did not return to the history button after the drawer closed')
-            // --- negative control: an entry without lyricTiming renders static
-            // lyrics — no seek buttons, no active highlight.
-            const staticKaraoke = await snap(`document.querySelectorAll('[data-music-lyrics-scroll] button[class*="lyricLine"], [data-music-lyrics-scroll] [data-active]').length`)
-            if (staticKaraoke !== 0) {
-              interaction.failures.push('NEGATIVE CONTROL: entry without lyricTiming renders ' + staticKaraoke + ' karaoke elements')
-            }
-            // switch back to the rich entry via the drawer, then test Esc close
-            await snap(`document.querySelector('[data-history-open]').click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
-            await snap(`document.querySelectorAll('[data-history-item]')[0].click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
             // --- karaoke: the timed entry renders clickable lines, the active
             // line follows the song clock, clicking a line seeks, and the
             // highlight scrolls inside the lyrics panel only.
@@ -466,23 +437,6 @@ try {
             await new Promise(resolve => setTimeout(resolve, 300))
             const seeked = await snap(`document.querySelector('[data-music-workspace] audio').currentTime`)
             if (Math.abs(seeked - 2.9) > 0.4) interaction.failures.push('clicking line 2 seeked to ' + seeked + ', expected ~2.9')
-
-            await snap(`document.querySelector('[data-history-open]').click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
-            await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-            await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-            await new Promise(resolve => setTimeout(resolve, 300))
-            if ((await snap(`document.querySelector('[data-history-drawer]')`)) !== null) {
-              interaction.failures.push('Escape did not close the drawer')
-            }
-            // scrim click closes
-            await snap(`document.querySelector('[data-history-open]').click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
-            await snap(`document.querySelector('[data-drawer-scrim]').click()`)
-            await new Promise(resolve => setTimeout(resolve, 300))
-            if ((await snap(`document.querySelector('[data-history-drawer]')`)) !== null) {
-              interaction.failures.push('clicking the scrim did not close the drawer')
-            }
 
             // --- the 「…」 menu opens and its items are reachable.
             await snap(`document.querySelector('[data-music-more]').click()`)

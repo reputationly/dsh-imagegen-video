@@ -58,6 +58,7 @@ interface StoredImage {
   file: string
   mime: string
   revisedPrompt?: string
+  label?: string
 }
 
 /** One entry's on-disk record. `hash` fingerprints the first image so the
@@ -80,7 +81,9 @@ interface StoredEntry {
   tags?: string[]
   channelId?: string
   channel?: string
-  workflow?: 'ecommerce' | 'replica'
+  workflow?: 'ecommerce' | 'replica' | 'design' | 'layers'
+  layers?: number
+  promptExtend?: boolean
   projectId?: string
   projectName?: string
   slotKey?: string
@@ -196,7 +199,9 @@ function isStoredEntry(value: unknown): value is StoredEntry {
     && typeof entry.createdAt === 'number'
     && (entry.mode === 'text' || entry.mode === 'edit' || entry.mode === 'video')
     && (entry.deletedAt === undefined || typeof entry.deletedAt === 'number')
-    && (entry.workflow === undefined || entry.workflow === 'ecommerce' || entry.workflow === 'replica')
+    && (entry.workflow === undefined || entry.workflow === 'ecommerce' || entry.workflow === 'replica' || entry.workflow === 'design' || entry.workflow === 'layers')
+    && (entry.layers === undefined || (typeof entry.layers === 'number' && Number.isInteger(entry.layers) && entry.layers >= 2 && entry.layers <= 10))
+    && (entry.promptExtend === undefined || typeof entry.promptExtend === 'boolean')
     && (entry.projectId === undefined || typeof entry.projectId === 'string')
     && (entry.projectName === undefined || typeof entry.projectName === 'string')
     && (entry.slotKey === undefined || typeof entry.slotKey === 'string')
@@ -236,12 +241,15 @@ function toWire(entry: StoredEntry): HistoryEntry {
       url: `/api/dsh-imagegen/gallery/image/${image.file}`,
       mime: image.mime,
       ...image.revisedPrompt === undefined ? {} : { revisedPrompt: image.revisedPrompt },
+      ...image.label === undefined ? {} : { label: image.label },
     })),
     ...entry.refName === undefined ? {} : { refName: entry.refName },
     ...entry.tags === undefined ? {} : { tags: entry.tags },
     ...entry.channel === undefined ? {} : { channel: entry.channel },
     ...entry.channelId === undefined ? {} : { channelId: entry.channelId },
     ...entry.workflow === undefined ? {} : { workflow: entry.workflow },
+    ...entry.layers === undefined ? {} : { layers: entry.layers },
+    ...entry.promptExtend === undefined ? {} : { promptExtend: entry.promptExtend },
     ...entry.projectId === undefined ? {} : { projectId: entry.projectId },
     ...entry.projectName === undefined ? {} : { projectName: entry.projectName },
     ...entry.slotKey === undefined ? {} : { slotKey: entry.slotKey },
@@ -329,6 +337,7 @@ export async function appendGallery(input: HistoryEntryInput): Promise<GalleryAp
           file,
           mime: image.mime,
           ...image.revisedPrompt === undefined ? {} : { revisedPrompt: image.revisedPrompt },
+          ...image.label === undefined ? {} : { label: image.label },
         })
       }
     } catch (error) {
@@ -351,6 +360,8 @@ export async function appendGallery(input: HistoryEntryInput): Promise<GalleryAp
       ...input.channelId === undefined ? {} : { channelId: input.channelId },
       ...input.channel === undefined ? {} : { channel: input.channel },
       ...input.workflow === undefined ? {} : { workflow: input.workflow },
+      ...input.layers === undefined ? {} : { layers: input.layers },
+      ...input.promptExtend === undefined ? {} : { promptExtend: input.promptExtend },
       ...input.projectId === undefined ? {} : { projectId: input.projectId },
       ...input.projectName === undefined ? {} : { projectName: input.projectName },
       ...input.slotKey === undefined ? {} : { slotKey: input.slotKey },

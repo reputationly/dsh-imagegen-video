@@ -93,7 +93,11 @@ export function dimensionsFor(resolution: VideoResolution, aspectRatio: string):
   // Every tier the plugin can name has a real short edge here: the code path
   // renders at the tier the composer shows, so 768P must not silently become
   // 720P and make the probe's pixel count disagree with the label.
-  const shortEdge = resolution === '480P' ? 480 : resolution === '1080P' ? 1080 : resolution === '768P' ? 768 : 720
+  const shortEdge = resolution === '480P' ? 480
+    : resolution === '1080P' ? 1080
+      : resolution === '768P' ? 768
+        : resolution === '2K' ? 1440
+          : 720
   switch (aspectRatio) {
     case '9:16': return { width: shortEdge, height: Math.round(shortEdge * 16 / 9 / 2) * 2 }
     case '1:1': return { width: shortEdge, height: shortEdge }

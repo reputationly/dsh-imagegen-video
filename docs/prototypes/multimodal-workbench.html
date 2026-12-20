@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>创作工作台 · 多模态交互原型</title>
+<style>
+  :root {
+    --ink: #111318;
+    --muted: #6d7480;
+    --subtle: #9aa1ac;
+    --line: #e6e8ec;
+    --line-soft: #f0f1f4;
+    --paper: #ffffff;
+    --wash: #f5f6f8;
+    --accent: #1467f3;
+    --accent-soft: #eaf2ff;
+    --violet: #6b4ee6;
+    --violet-soft: #f0ecff;
+    --green: #177d48;
+    --green-soft: #e9f8f0;
+    --orange: #a55e12;
+    --orange-soft: #fff4e3;
+    --radius: 14px;
+    --shadow: 0 10px 30px rgba(22, 31, 48, .06), 0 2px 5px rgba(22, 31, 48, .04);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #edf0f4; color: var(--ink); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  button, input { font: inherit; }
+  button { cursor: pointer; }
+  .prototype { width: 1500px; min-height: 980px; margin: 0 auto; background: var(--paper); overflow: hidden; }
+  .topbar { display: flex; align-items: center; gap: 28px; height: 62px; padding: 0 26px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 750; white-space: nowrap; }
+  .brand-mark { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: var(--ink); color: #fff; font-size: 13px; }
+  .primary { display: flex; align-self: stretch; gap: 26px; margin-left: 8px; }
+  .primary button { position: relative; height: 100%; padding: 0 1px; border: 0; background: transparent; color: var(--subtle); font-size: 14px; }
+  .primary button:hover { color: var(--ink); }
+  .primary button.active { color: var(--ink); font-weight: 650; }
+  .primary button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--ink); border-radius: 2px 2px 0 0; }
+  .topmeta { margin-left: auto; display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .dot { width: 6px; height: 6px; display: inline-block; margin-right: 5px; border-radius: 50%; background: #21b46c; }
+  .topmeta kbd { padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--subtle); background: #fff; font: inherit; font-size: 11px; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .shelf { display: flex; align-items: center; gap: 6px; margin: 12px 26px 0; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--wash); }
+  .shelf-label { padding: 0 8px 0 6px; color: var(--subtle); font-size: 12px; white-space: nowrap; }
+  .shelf button { height: 30px; padding: 0 13px; border: 0; border-radius: 8px; color: var(--muted); background: transparent; white-space: nowrap; }
+  .shelf button:hover { color: var(--ink); }
+  .shelf button.active { color: var(--ink); background: #fff; box-shadow: 0 1px 4px rgba(22, 31, 48, .08); font-weight: 650; }
+  .shelf-note { margin-left: auto; padding-right: 9px; color: var(--subtle); font-size: 12px; white-space: nowrap; }
+  .workspace { display: grid; grid-template-columns: 362px minmax(0, 1fr) 304px; height: 854px; }
+  .config { padding: 23px 22px 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+  .panel + .panel { border-top: 1px solid var(--line-soft); padding-top: 14px; }
+  .eyebrow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .eyebrow strong { font-size: 12px; letter-spacing: .02em; }
+  .counter { color: var(--subtle); font-size: 11px; }
+  .slot { padding: 10px; border: 1px dashed #cad0da; border-radius: 11px; background: #fbfcfd; }
+  .slot.has-items { border-style: solid; border-color: #d8e2fb; background: #f6f9ff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 5px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+  .chip .mini { width: 25px; height: 25px; border-radius: 6px; background: linear-gradient(135deg, #c9d7ff, #7a63e5); }
+  .chip:nth-child(2) .mini { background: linear-gradient(135deg, #ffcfad, #f08668); }
+  .chip .role { color: var(--accent); font-size: 11px; font-weight: 650; }
+  .chip .x { color: var(--subtle); font-size: 12px; }
+  .add-material { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; }
+  .slot-note { margin: 6px 0 0; color: var(--subtle); font-size: 11px; }
+  .prompt { width: 100%; min-height: 102px; resize: vertical; padding: 10px 11px; border: 1px solid #dfe3ea; border-radius: 10px; background: #fff; color: var(--ink); outline: none; line-height: 1.65; }
+  .prompt:focus { border-color: #90b5ff; box-shadow: 0 0 0 3px #edf4ff; }
+  .prompt-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; color: var(--subtle); font-size: 11px; }
+  .soft-button { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); font-size: 12px; }
+  .soft-button:hover { color: var(--ink); border-color: #c9d0db; }
+  .soft-button.primary-tint { color: var(--accent); border-color: #cfe0ff; background: var(--accent-soft); }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 5px; color: var(--subtle); font-size: 11px; }
+  .field select { height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); font-size: 12px; }
+  .pill.active { border-color: #b9b2f6; color: #4e38c4; background: var(--violet-soft); }
+  .model-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 13px; border-top: 1px solid var(--line); }
+  .model-line strong { display: block; font-size: 12px; }
+  .model-line small { color: var(--subtle); }
+  .generate { width: 100%; height: 42px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font-weight: 650; }
+  .generate small { margin-left: 8px; color: #a9b0bc; font-weight: 400; }
+
+  .stage { min-width: 0; display: flex; flex-direction: column; padding: 23px 22px 16px; background: #fbfcfd; }
+  .stage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 15px; }
+  .stage-head h1 { margin: 0 0 5px; font-size: 20px; letter-spacing: -.02em; }
+  .stage-head p { margin: 0; color: var(--muted); font-size: 12px; }
+  .stage-actions { display: flex; align-items: center; gap: 6px; padding-top: 1px; }
+  .icon-button { height: 31px; min-width: 31px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); }
+  .icon-button:hover { color: var(--ink); }
+  .result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .result-card { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 2px 8px rgba(22, 31, 48, .025); }
+  .result-card.selected { outline: 2px solid #a9bfff; outline-offset: 1px; }
+  .art { position: relative; height: 250px; overflow: hidden; }
+  .art.one { background: radial-gradient(circle at 68% 24%, #ffd4a9 0 9%, transparent 9.5%), radial-gradient(circle at 32% 70%, #f4a38d 0 18%, transparent 18.5%), linear-gradient(145deg, #17344f 0%, #1d577d 44%, #e28f76 100%); }
+  .art.two { background: radial-gradient(circle at 70% 25%, #e8f9ff 0 9%, transparent 9.5%), linear-gradient(150deg, #e7b56b 0%, #f4d5ae 34%, #614e73 100%); }
+  .art.three { background: radial-gradient(circle at 30% 32%, #ffe8a8 0 11%, transparent 11.5%), radial-gradient(circle at 76% 58%, #718d78 0 18%, transparent 18.5%), linear-gradient(120deg, #3a272f, #a8624e 45%, #dab997); }
+  .art.four { background: radial-gradient(circle at 70% 32%, #b3e6ff 0 12%, transparent 12.5%), linear-gradient(140deg, #25424e 0%, #4d7d8e 45%, #ddd8b2 100%); }
+  .art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 58%, rgba(7, 13, 24, .48)); }
+  .art .tag { position: absolute; z-index: 1; left: 12px; top: 12px; padding: 4px 8px; border: 1px solid rgba(255,255,255,.34); border-radius: 6px; background: rgba(14, 18, 28, .24); color: #fff; font-size: 11px; backdrop-filter: blur(6px); }
+  .art .ratio { position: absolute; z-index: 1; right: 12px; top: 12px; padding: 4px 7px; border-radius: 6px; background: rgba(255,255,255,.83); color: #344055; font-size: 11px; }
+  .art .subject { position: absolute; z-index: 1; left: 13px; bottom: 12px; max-width: 90%; color: #fff; font-size: 12px; text-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .result-foot { display: flex; align-items: center; gap: 6px; padding: 9px 10px; }
+  .result-foot .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+  .result-foot button { height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); font-size: 11px; }
+  .result-foot button:hover { color: var(--ink); }
+  .relay { margin-top: 15px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+  .relay-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .relay-head strong { font-size: 12px; }
+  .relay-head span { color: var(--subtle); font-size: 11px; }
+  .relay-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .relay button { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px; border: 1px solid #dce1e9; border-radius: 8px; background: #fff; color: var(--muted); font-size: 12px; }
+  .relay button:hover { color: var(--ink); border-color: #b9c3d2; }
+  .relay button.hot { color: var(--accent); border-color: #cfdeff; background: var(--accent-soft); }
+  .relay button.magic { color: #5a3fd0; border-color: #d9d1ff; background: var(--violet-soft); }
+
+  .library { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); padding: 18px 14px 12px; background: #fff; }
+  .library-head { display: flex; align-items: center; justify-content: space-between; padding: 0 3px; }
+  .library-head h2 { margin: 0; font-size: 15px; }
+  .library-head button { width: 27px; height: 27px; border: 0; border-radius: 7px; background: var(--wash); color: var(--muted); }
+  .search { display: flex; align-items: center; gap: 7px; height: 33px; margin: 13px 0 10px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: #fbfcfd; color: var(--subtle); }
+  .search input { width: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 12px; }
+  .lib-tabs { display: flex; gap: 3px; margin-bottom: 10px; padding: 3px; border-radius: 9px; background: var(--wash); }
+  .lib-tabs button { flex: 1; height: 25px; border: 0; border-radius: 6px; background: transparent; color: var(--subtle); font-size: 11px; }
+  .lib-tabs button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(22, 31, 48, .07); font-weight: 650; }
+  .lib-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; overflow: auto; padding: 1px 2px 4px; min-height: 0; }
+  .asset { position: relative; overflow: hidden; aspect-ratio: 1 / .91; border: 1px solid var(--line); border-radius: 9px; background: var(--wash); cursor: grab; }
+  .asset.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .asset .thumb { position: absolute; inset: 0; }
+  .asset.img1 .thumb { background: radial-gradient(circle at 68% 28%, #ffd5a1 0 10%, transparent 10.5%), linear-gradient(145deg, #213d5b, #3a7697 50%, #ecaa8e); }
+  .asset.img2 .thumb { background: linear-gradient(140deg, #e6b876, #c78da5 52%, #374667); }
+  .asset.img3 .thumb { background: radial-gradient(circle at 30% 28%, #ffe9a7 0 12%, transparent 12.5%), linear-gradient(135deg, #2c3335 0 42%, #cf6955 42% 64%, #f2c28c 64%); }
+  .asset.video1 .thumb { background: radial-gradient(circle at 50% 44%, #abc1d4 0 16%, transparent 16.5%), linear-gradient(160deg, #1f2d46 0 45%, #5c8daa 45% 73%, #e4c58f 73%); }
+  .asset.video2 .thumb { background: radial-gradient(circle at 70% 30%, #ffe6a0 0 11%, transparent 11.5%), linear-gradient(145deg, #eb8b65 0%, #b54f6e 45%, #484071 100%); }
+  .asset.canvas1 .thumb { background: linear-gradient(125deg, #e5e9ee 0 46%, #f8f9fa 46% 51%, #c3d5f5 51% 100%); }
+  .asset.audio1 .thumb { background: linear-gradient(160deg, #e4f7ee, #addfc7); display: flex; align-items: center; justify-content: center; color: #2c6b50; font-size: 24px; }
+  .asset .kind { position: absolute; z-index: 1; top: 7px; left: 7px; padding: 2px 5px; border-radius: 4px; background: rgba(10, 16, 27, .42); color: #fff; font-size: 10px; }
+  .asset .title { position: absolute; z-index: 1; left: 7px; right: 7px; bottom: 6px; overflow: hidden; color: #fff; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 4px rgba(0,0,0,.42); }
+  .asset .fav { position: absolute; z-index: 1; top: 5px; right: 5px; width: 22px; height: 22px; border: 0; border-radius: 6px; background: rgba(255,255,255,.78); color: #6d7480; font-size: 11px; }
+  .asset:hover .quick { opacity: 1; }
+  .quick { position: absolute; z-index: 1; left: 6px; right: 6px; bottom: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+  .quick button { flex: 1; height: 23px; padding: 0; border: 0; border-radius: 5px; background: rgba(255,255,255,.92); color: #344055; font-size: 10px; }
+  .lib-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 2px 0; border-top: 1px solid var(--line-soft); color: var(--subtle); font-size: 11px; }
+  .lib-foot strong { color: var(--muted); font-weight: 500; }
+  .selection-bar { display: none; align-items: center; gap: 7px; margin: 6px 0 8px; padding: 8px 9px; border-radius: 9px; background: var(--accent-soft); color: #265596; font-size: 11px; }
+  .selection-bar.show { display: flex; }
+  .selection-bar strong { margin-right: auto; }
+
+  /* Canvas prototype */
+  .canvas-top { display: flex; align-items: center; gap: 10px; padding: 13px 26px 11px; border-bottom: 1px solid var(--line); }
+  .canvas-title { font-size: 15px; font-weight: 650; }
+  .crumb { color: var(--subtle); font-size: 12px; }
+  .canvas-top .right { margin-left: auto; display: flex; gap: 6px; }
+  .canvas-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 304px; height: 842px; }
+  .canvas-board { position: relative; overflow: hidden; background-color: #f7f8fa; background-image: radial-gradient(#dce0e7 1px, transparent 1px); background-size: 20px 20px; }
+  .canvas-hint { position: absolute; left: 24px; top: 21px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,.86); color: var(--muted); font-size: 12px; backdrop-filter: blur(6px); }
+  .canvas-hint b { color: var(--accent); }
+  .node { position: absolute; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
+  .node .node-top { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); color: var(--muted); font-size: 11px; }
+  .node .node-top strong { color: var(--ink); font-size: 12px; }
+  .node .type { margin-left: auto; padding: 2px 5px; border-radius: 4px; background: var(--wash); color: var(--subtle); font-size: 10px; }
+  .material-node { left: 26px; top: 77px; width: 160px; }
+  .material-node .body { padding: 9px; }
+  .material-node .thumb { height: 95px; border-radius: 7px; background: linear-gradient(140deg, #213d5b, #3a7697 50%, #ecaa8e); }
+  .material-node:last-of-type .thumb { background: radial-gradient(circle at 68% 25%, #ffd4a9 0 12%, transparent 12.5%), linear-gradient(145deg, #e6b876, #c78da5 52%, #374667); }
+  .material-node p { margin: 7px 0 0; font-size: 11px; }
+  .material-node small { color: var(--subtle); font-size: 10px; }
+  .config-node { left: 235px; top: 180px; width: 286px; }
+  .config-node .body { padding: 11px; }
+  .config-node .mode { display: inline-flex; gap: 4px; padding: 2px; border-radius: 6px; background: var(--wash); color: var(--subtle); font-size: 10px; }
+  .config-node .mode span { padding: 3px 5px; }
+  .config-node .mode b { padding: 3px 8px; border-radius: 5px; background: #fff; color: #5040bd; box-shadow: 0 1px 3px rgba(20, 30, 48, .07); }
+  .config-node .prompt { min-height: 66px; margin-top: 8px; padding: 8px; font-size: 12px; }
+  .config-node .node-foot { display: flex; gap: 6px; padding: 0 11px 11px; }
+  .config-node .node-foot span { flex: 1; padding: 5px 7px; border-radius: 6px; background: var(--wash); color: var(--muted); font-size: 10px; }
+  .result-node { left: 580px; top: 88px; width: 277px; }
+  .result-node .result-img { height: 206px; background: radial-gradient(circle at 68% 24%, #ffd4a9 0 9%, transparent 9.5%), radial-gradient(circle at 32% 70%, #f4a38d 0 18%, transparent 18.5%), linear-gradient(145deg, #17344f 0%, #1d577d 44%, #e28f76 100%); }
+  .result-node .result-bar { display: flex; align-items: center; gap: 5px; padding: 8px 9px; }
+  .result-node .result-bar strong { flex: 1; font-size: 11px; font-weight: 500; }
+  .result-node .result-bar span { color: var(--subtle); font-size: 10px; }
+  .selected-node { outline: 2px solid #7ea6ff; outline-offset: 2px; }
+  .next-step { position: absolute; left: 585px; top: 430px; display: flex; align-items: center; gap: 7px; padding: 7px; border: 1px solid #ccd9f6; border-radius: 10px; background: #fff; box-shadow: 0 5px 20px rgba(22, 47, 98, .12); }
+  .next-step span { padding: 0 2px 0 4px; color: var(--subtle); font-size: 10px; white-space: nowrap; }
+  .next-step button { height: 27px; padding: 0 8px; border: 1px solid #d9e2f3; border-radius: 7px; background: #fff; color: #31537f; font-size: 11px; white-space: nowrap; }
+  .next-step button.primary { border-color: transparent; background: var(--ink); color: #fff; }
+  .connector { position: absolute; height: 1px; background: #aeb8c7; }
+  .connector::after { content: ""; position: absolute; right: -1px; top: -3px; width: 5px; height: 5px; border-top: 1px solid #aeb8c7; border-right: 1px solid #aeb8c7; transform: rotate(45deg); }
+  .wire1 { left: 186px; top: 157px; width: 49px; transform: rotate(23deg); transform-origin: left; }
+  .wire2 { left: 521px; top: 228px; width: 58px; }
+  .wire3 { left: 857px; top: 165px; width: 48px; transform: rotate(-19deg); transform-origin: left; }
+  .video-node { left: 910px; top: 155px; width: 178px; }
+  .video-node .body { padding: 10px; color: var(--muted); font-size: 11px; }
+  .video-node .frame { height: 88px; display: grid; place-items: center; border-radius: 8px; background: linear-gradient(155deg, #2c3e4f, #4b7d91 53%, #e5b686); color: #fff; font-size: 11px; }
+  .canvas-lower { position: absolute; left: 26px; right: 22px; bottom: 19px; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.93); box-shadow: 0 4px 14px rgba(22, 31, 48, .06); backdrop-filter: blur(8px); }
+  .canvas-lower .context { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .canvas-lower .context b { color: var(--ink); }
+  .canvas-lower .context span { padding: 3px 6px; border-radius: 5px; background: var(--accent-soft); color: #315d9d; font-size: 10px; }
+  .canvas-lower .spacer { flex: 1; }
+  .canvas-lower button { height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); }
+  .canvas-lower button.primary { border-color: transparent; background: var(--ink); color: #fff; }
+
+  .tipbar { display: flex; align-items: center; gap: 12px; padding: 10px 26px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 11px; background: #fcfcfd; }
+  .tipbar b { color: var(--muted); font-weight: 550; }
+  .tipbar .rule { width: 1px; height: 12px; background: var(--line); }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(10px); opacity: 0; padding: 9px 14px; border-radius: 9px; background: #111318; color: #fff; font-size: 12px; transition: .2s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="prototype">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">✦</span><span>创作</span></div>
+    <nav class="primary" aria-label="一级导航">
+      <button class="active" data-view="image">生图</button>
+      <button data-view="video">视频</button>
+      <button data-view="music">音乐</button>
+      <button data-view="voice">语音</button>
+      <button data-view="canvas">画布</button>
+      <button data-view="assets">素材库</button>
+    </nav>
+    <div class="topmeta"><span><span class="dot"></span>已连接网关</span><span class="rule"></span><span>原型 · 非最终皮肤</span><kbd>⌘ K</kbd></div>
+  </header>
+
+  <section class="screen active" id="view-image">
+    <nav class="shelf" role="tablist" aria-label="生图玩法">
+      <span class="shelf-label">生图玩法</span>
+      <button class="active" data-play="normal">普通生图</button>
+      <button data-play="ecommerce">电商套图</button>
+      <button data-play="replica">爆款复刻</button>
+      <button data-play="outfit">服饰穿戴</button>
+      <button data-play="promo">带货图文</button>
+      <button data-play="aplus">A+ 详情页</button>
+      <button data-play="ppt">图片转 PPT</button>
+      <span class="shelf-note">所有出图任务都在同一个“生图”货架里</span>
+    </nav>
+    <div class="workspace">
+      <aside class="config">
+        <div class="panel">
+          <div class="eyebrow"><strong>素材上下文</strong><span class="counter">2 / 5</span></div>
+          <div class="slot has-items">
+            <div class="chips">
+              <span class="chip"><span class="mini"></span><span><span class="role">主体</span> 白瓷杯</span><span class="x">×</span></span>
+              <span class="chip"><span class="mini"></span><span><span class="role">风格</span> 雨夜霓虹</span><span class="x">×</span></span>
+            </div>
+            <button class="add-material" data-show-library>＋ 从素材库添加</button>
+            <p class="slot-note">拖入素材即可加入上下文；缩略图会标明它扮演的角色。</p>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="eyebrow"><strong>提示词</strong><span class="counter">可直接对话式修改</span></div>
+          <textarea class="prompt" aria-label="提示词">把白瓷杯放到雨夜街道的橱窗里，保留杯子的形状与釉色，霓虹倒影，电影感，35mm 胶片质感。</textarea>
+          <div class="prompt-actions"><span>使用 <b>@白瓷杯</b> 与 <b>@雨夜霓虹</b></span><button class="soft-button primary-tint">✦ 提示词增强</button></div>
+        </div>
+        <div class="panel">
+          <div class="eyebrow"><strong>本次生成</strong><span class="counter">模型 Qwen Image Pro</span></div>
+          <div class="fields">
+            <label class="field">画幅<select><option>1:1 方图</option></select></label>
+            <label class="field">清晰度<select><option>2K</option></select></label>
+            <label class="field">输出数量<select><option>4 张</option></select></label>
+            <label class="field">模式<select><option>图生图</option></select></label>
+          </div>
+          <div class="pills" style="margin-top:10px"><span class="pill active">图生图</span><span class="pill">精确生图</span><span class="pill">图片分层</span></div>
+        </div>
+        <div class="panel">
+          <div class="eyebrow"><strong>这次要得到什么</strong><span class="counter">可接力</span></div>
+          <div class="pills"><span class="pill active">主图</span><span class="pill">详情页素材</span><span class="pill">直接成视频</span></div>
+          <p class="slot-note" style="margin-top:8px">结果卡片的「下一步」可以直接带去画布、视频或分层，不需要重新上传。</p>
+        </div>
+        <div class="model-line">
+          <div><strong>Qwen Image Pro</strong><small>提示词增强 · 多图输入</small></div>
+          <button class="soft-button">切换模型</button>
+        </div>
+        <button class="generate">生成图片 <small>⌘↵</small></button>
+      </aside>
+
+      <section class="stage">
+        <div class="stage-head">
+          <div><h1>4 张候选</h1><p>结果留在原地；素材与下一步动作都不打断你。</p></div>
+          <div class="stage-actions"><button class="icon-button">↺ 重新生成</button><button class="icon-button">⋯</button></div>
+        </div>
+        <div class="result-grid">
+          <article class="result-card selected">
+            <div class="art one"><span class="tag">已选中</span><span class="ratio">1:1</span><span class="subject">雨夜橱窗 · 白瓷杯</span></div>
+            <div class="result-foot"><span class="name">用 2 张参考图 · Qwen Image Pro</span><button data-go="canvas">加入画布</button><button>继续编辑</button></div>
+          </article>
+          <article class="result-card">
+            <div class="art two"><span class="tag">候选 2</span><span class="ratio">1:1</span><span class="subject">暖光里的陶瓷反光</span></div>
+            <div class="result-foot"><span class="name">使用同一组素材上下文</span><button>加入画布</button><button>做视频</button></div>
+          </article>
+          <article class="result-card">
+            <div class="art three"><span class="tag">候选 3</span><span class="ratio">1:1</span><span class="subject">玻璃倒影与杯身轮廓</span></div>
+            <div class="result-foot"><span class="name">把结果作为下一轮的参考</span><button>作为参考</button><button>拆图层</button></div>
+          </article>
+          <article class="result-card">
+            <div class="art four"><span class="tag">候选 4</span><span class="ratio">1:1</span><span class="subject">被霓虹点亮的白瓷</span></div>
+            <div class="result-foot"><span class="name">同一模型，同一组素材</span><button>加入画布</button><button>超分</button></div>
+          </article>
+        </div>
+        <div class="relay">
+          <div class="relay-head"><strong>对选中结果，下一步做什么？</strong><span>不用重新找素材</span></div>
+          <div class="relay-row">
+            <button class="hot">▱ 作为参考图</button><button>✎ 继续编辑</button><button>✦ 精确重排</button><button class="magic">▦ 拆成图层</button><button>▶ 变成视频</button><button>＋ 加入画布</button>
+          </div>
+        </div>
+        <div class="tipbar" style="margin-top:auto; padding-left:0; padding-right:0; border-top:0; padding-top:15px">
+          <b>设计要点</b><span>素材、提示词、结果卡上的下一步，三处都指向同一组素材上下文。</span>
+        </div>
+      </section>
+
+      <aside class="library" id="library">
+        <div class="library-head"><h2>素材库</h2><button aria-label="固定素材库">⇤</button></div>
+        <div class="search"><span>⌕</span><input id="asset-search" placeholder="搜索图片、视频、音频、画布…" aria-label="搜索素材"></div>
+        <div class="lib-tabs" role="tablist" aria-label="素材类型">
+          <button class="active" data-kind="all">全部</button><button data-kind="image">图片</button><button data-kind="video">视频</button><button data-kind="audio">音频</button><button data-kind="canvas">画布</button>
+        </div>
+        <div class="selection-bar" id="selection-bar"><strong id="selection-count">已选 1 项</strong><button class="soft-button">用作参考</button><button class="soft-button">拖到画布</button></div>
+        <div class="lib-grid" id="asset-grid">
+          <article class="asset img1 selected" data-kind="image" data-title="雨夜霓虹街景"><div class="thumb"></div><span class="kind">图片</span><span class="title">雨夜霓虹街景</span><button class="fav">♡</button></article>
+          <article class="asset img2" data-kind="image" data-title="白瓷杯棚拍"><div class="thumb"></div><span class="kind">图片</span><span class="title">白瓷杯棚拍</span><button class="fav">♡</button></article>
+          <article class="asset video1" data-kind="video" data-title="雨夜街景 · 5s"><div class="thumb"></div><span class="kind">视频</span><span class="title">雨夜街景 · 5s</span><button class="fav">♡</button></article>
+          <article class="asset img3" data-kind="image" data-title="陶瓷包装正面"><div class="thumb"></div><span class="kind">图片</span><span class="title">陶瓷包装正面</span><button class="fav">♡</button></article>
+          <article class="asset audio1" data-kind="audio" data-title="氛围底乐 · 30s"><div class="thumb">♪</div><span class="kind">音频</span><span class="title">氛围底乐 · 30s</span><button class="fav">♡</button></article>
+          <article class="asset video2" data-kind="video" data-title="白瓷杯转动 · 3s"><div class="thumb"></div><span class="kind">视频</span><span class="title">白瓷杯转动 · 3s</span><button class="fav">♡</button></article>
+          <article class="asset canvas1" data-kind="canvas" data-title="618 详情页工作流"><div class="thumb"></div><span class="kind">画布</span><span class="title">618 详情页工作流</span><button class="fav">♡</button></article>
+          <article class="asset img2" data-kind="image" data-title="窗边自然光参考"><div class="thumb"></div><span class="kind">图片</span><span class="title">窗边自然光参考</span><button class="fav">♡</button></article>
+        </div>
+        <div class="lib-foot"><span><strong>拖到左侧参考区</strong> 或画布</span><span>共 24 项</span></div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="screen" id="view-canvas">
+    <div class="canvas-top">
+      <span class="canvas-title">无限画布</span><span class="crumb">618 详情页工作流 / 主视觉迭代</span>
+      <div class="right"><button class="soft-button">自动排布</button><button class="soft-button">适合屏幕</button><button class="soft-button">＋ 添加素材</button></div>
+    </div>
+    <div class="canvas-wrap">
+      <div class="canvas-board">
+        <div class="canvas-hint"><b>拖入素材即可作为上下文</b><span>·</span><span>双击空白处新建提示词</span></div>
+        <div class="connector wire1"></div><div class="connector wire2"></div><div class="connector wire3"></div>
+        <article class="node material-node" style="top:77px">
+          <div class="node-top"><strong>白瓷杯</strong><span class="type">素材</span></div>
+          <div class="body"><div class="thumb"></div><p>主体 · 白瓷杯棚拍</p><small>来自素材库</small></div>
+        </article>
+        <article class="node material-node" style="top:294px; left:26px">
+          <div class="node-top"><strong>雨夜霓虹</strong><span class="type">风格</span></div>
+          <div class="body"><div class="thumb"></div><p>风格 · 雨夜街景</p><small>来自素材库</small></div>
+        </article>
+        <article class="node config-node" style="top:180px">
+          <div class="node-top"><strong>主视觉 · 生成配置</strong><span class="type">配置</span></div>
+          <div class="body">
+            <div class="mode"><b>图生图</b><span>文生图</span><span>精确生图</span></div>
+            <textarea class="prompt" aria-label="画布提示词">把 @白瓷杯 放入 @雨夜霓虹 的橱窗里，保留杯身轮廓，电影感光线。</textarea>
+            <div class="node-foot" style="padding:8px 0 0"><span>Qwen Image Pro</span><span>1:1 · 2K</span></div>
+          </div>
+        </article>
+        <article class="node result-node selected-node" style="top:88px">
+          <div class="node-top"><strong>主视觉候选</strong><span class="type">图片结果</span></div>
+          <div class="result-img"></div>
+          <div class="result-bar"><strong>已选中 · 可直接接力</strong><span>加入结果卡</span></div>
+        </article>
+        <div class="next-step"><span>下一步</span><button class="primary">▶ 做视频</button><button>▦ 拆图层</button><button>✦ 超分</button><button>＋ 加入素材库</button></div>
+        <article class="node video-node" style="top:155px; left:910px">
+          <div class="node-top"><strong>动态海报</strong><span class="type">视频配置</span></div>
+          <div class="body"><div class="frame">首帧 · 主视觉候选</div><p style="margin:8px 0 0">首尾帧 / 参考生视频 / 视频超分</p></div>
+        </article>
+        <div class="canvas-lower">
+          <div class="context"><b>当前上下文</b><span>白瓷杯 · 主体</span><span>雨夜霓虹 · 风格</span><span>+ 从素材库添加</span></div>
+          <div class="spacer"></div>
+          <button>撤销</button><button>重做</button><button class="primary">运行选中节点 ⌘↵</button>
+        </div>
+      </div>
+      <aside class="library">
+        <div class="library-head"><h2>素材库</h2><button aria-label="收起素材库">×</button></div>
+        <div class="search"><span>⌕</span><input placeholder="搜索图片、视频、音频、画布…" aria-label="搜索素材"></div>
+        <div class="lib-tabs"><button class="active">全部</button><button>图片</button><button>视频</button><button>音频</button><button>画布</button></div>
+        <div class="lib-grid">
+          <article class="asset img1 selected"><div class="thumb"></div><span class="kind">图片</span><span class="title">雨夜霓虹街景</span></article>
+          <article class="asset img2"><div class="thumb"></div><span class="kind">图片</span><span class="title">白瓷杯棚拍</span></article>
+          <article class="asset video1"><div class="thumb"></div><span class="kind">视频</span><span class="title">雨夜街景 · 5s</span></article>
+          <article class="asset img3"><div class="thumb"></div><span class="kind">图片</span><span class="title">陶瓷包装正面</span></article>
+          <article class="asset audio1"><div class="thumb">♪</div><span class="kind">音频</span><span class="title">氛围底乐 · 30s</span></article>
+          <article class="asset video2"><div class="thumb"></div><span class="kind">视频</span><span class="title">白瓷杯转动 · 3s</span></article>
+        </div>
+        <div class="lib-foot"><span><strong>拖到画布</strong> = 新增素材节点</span><span>共 24 项</span></div>
+      </aside>
+    </div>
+    <div class="tipbar"><b>设计要点</b><span>选中有结果的节点后，「下一步」贴在节点旁；视频化、拆图层、超分、送素材库和再次生成都从这里接力，不必回到上一屏重找入口。</span></div>
+  </section>
+
+  <section class="screen" id="view-assets">
+    <div class="canvas-top"><span class="canvas-title">素材库</span><span class="crumb">所有模态的素材、结果与画布统一在这里；从任意工作台都可以拖入。</span></div>
+    <div style="padding:26px; display:grid; grid-template-columns:220px minmax(0,1fr); gap:24px">
+      <aside style="display:flex;flex-direction:column;gap:10px"><strong style="font-size:14px">素材库</strong><button class="pill active" style="text-align:left">全部素材</button><button class="pill" style="text-align:left">最近使用</button><button class="pill" style="text-align:left">我的收藏</button><button class="pill" style="text-align:left">图片</button><button class="pill" style="text-align:left">视频</button><button class="pill" style="text-align:left">音频</button><button class="pill" style="text-align:left">画布</button></aside>
+      <div><div class="relay"><div class="relay-head"><strong>统一素材库</strong><span>同一个选择器服务生图、视频、音乐与画布</span></div><div class="relay-row"><button class="hot">拖到画布 = 新节点</button><button>拖到工作台 = 加入参考</button><button>选中后 = 一键“用作参考”</button><button>右键 = 收藏 / 重命名 / 删除</button></div></div><div class="lib-grid" style="margin-top:16px; grid-template-columns:repeat(5,1fr)"><article class="asset img1"><div class="thumb"></div><span class="kind">图片</span><span class="title">雨夜霓虹街景</span></article><article class="asset img2"><div class="thumb"></div><span class="kind">图片</span><span class="title">白瓷杯棚拍</span></article><article class="asset video1"><div class="thumb"></div><span class="kind">视频</span><span class="title">雨夜街景 · 5s</span></article><article class="asset audio1"><div class="thumb">♪</div><span class="kind">音频</span><span class="title">氛围底乐 · 30s</span></article><article class="asset canvas1"><div class="thumb"></div><span class="kind">画布</span><span class="title">618 详情页工作流</span></article></div></div>
+    </div>
+  </section>
+  <section class="screen" id="view-placeholder"><div style="padding:60px 26px"><h1 style="margin:0 0 8px;font-size:22px">同一套工作框架</h1><p style="color:var(--muted);max-width:640px">视频、音乐与语音沿用同一个三栏结构：左侧写需求与素材上下文，中间看结果，右侧共用素材库。本次原型重点演示「生图二级标签」「素材库」和「画布接力」。</p><div class="relay-row" style="margin-top:20px"><button class="hot">视频 · 文生 / 首尾帧 / 参考 / 超分</button><button>音乐 · 写歌 / 改编 / 配乐</button><button>语音 · 配音 / 克隆 / 对白</button></div></div></section>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+  const views = [...document.querySelectorAll('.screen')]
+  const showView = (id) => {
+    views.forEach(v => v.classList.toggle('active', v.id === 'view-' + id))
+    document.querySelectorAll('.primary button').forEach(b => b.classList.toggle('active', b.dataset.view === id))
+  }
+  document.querySelectorAll('.primary button').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.view
+    if (['image', 'canvas', 'assets'].includes(id)) showView(id)
+    else { showView('placeholder'); toast('这一屏沿用同一套结构：左需求 / 中结果 / 右素材库') }
+  }))
+  document.querySelectorAll('[data-play]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-play]').forEach(x => x.classList.toggle('active', x === b))
+    toast('生图二级标签 · 普通生图的模式已经在左列，结果留在中间')
+  }))
+  document.querySelectorAll('[data-go="canvas"]').forEach(b => b.addEventListener('click', () => showView('canvas')))
+  document.querySelectorAll('.lib-tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.lib-tabs button').forEach(x => x.classList.toggle('active', x === b))
+    const kind = b.dataset.kind
+    document.querySelectorAll('.asset').forEach(a => { a.style.display = kind === 'all' || !kind || a.dataset.kind === kind ? '' : 'none' })
+  }))
+  document.querySelectorAll('.asset').forEach(a => a.addEventListener('click', () => {
+    a.classList.toggle('selected')
+    const bar = document.querySelector('#selection-bar')
+    const count = document.querySelectorAll('.asset.selected').length
+    if (bar) { bar.classList.toggle('show', count > 0); const c = document.querySelector('#selection-count'); if (c) c.textContent = '已选 ' + count + ' 项' }
+  }))
+  const search = document.querySelector('#asset-search')
+  if (search) search.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase()
+    document.querySelectorAll('#asset-grid .asset').forEach(a => { a.style.display = q === '' || (a.dataset.title + ' ' + a.dataset.kind).toLowerCase().includes(q) ? '' : 'none' })
+  })
+  document.querySelector('[data-show-library]')?.addEventListener('click', () => { document.querySelector('#library')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); toast('从素材库选图即可加入参考上下文') })
+  const toastEl = document.querySelector('#toast')
+  let toastTimer
+  function toast(text) { toastEl.textContent = text; toastEl.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200) }
+  const initialView = new URLSearchParams(location.search).get('view')
+  if (initialView && ['image', 'canvas', 'assets'].includes(initialView)) showView(initialView)
+</script>
+</body>
+</html>

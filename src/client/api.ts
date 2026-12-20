@@ -333,6 +333,11 @@ export class ImageGenApi {
     return (await readEnvelope<{ ok: true; entries: SpeechHistoryEntry[] }>(response)).entries
   }
 
+  async voiceHistoryClear(): Promise<SpeechHistoryEntry[]> {
+    const response = await fetch(VOICE_API.historyClear, { method: 'POST' })
+    return (await readEnvelope<{ ok: true; entries: SpeechHistoryEntry[] }>(response)).entries
+  }
+
   async voiceList(): Promise<VoiceRecord[]> {
     const response = await fetch(VOICE_API.voicesList, { method: 'POST' })
     return (await readEnvelope<{ ok: true; voices: VoiceRecord[] }>(response)).voices
@@ -379,6 +384,18 @@ export class ImageGenApi {
     return { entryId: body.entryId, video: body.video }
   }
 
+  /** Mix a canvas audio file asset into a video without needing a speech-history take. */
+  async voiceMixVideoAsset(assetId: string, mode: 'mix' | 'replace', video: MusicVideoTarget): Promise<{ entryId: string; video: { url: string; mime: string; duration?: number } }> {
+    const response = await fetch(VOICE_API.mixVideo, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audioAssetId: assetId, mode, video }) })
+    const body = await readEnvelope<{ ok: true; entryId: string; video: { url: string; mime: string; duration?: number } }>(response)
+    return { entryId: body.entryId, video: body.video }
+  }
+
+  async voiceMixMusic(takeId: string, musicEntryId: string, musicVolume = 0.25): Promise<{ entryId?: string; entry?: SpeechHistoryEntry }> {
+    const response = await fetch(VOICE_API.mixMusic, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId, musicEntryId, musicVolume }) })
+    return await readEnvelope<{ ok: true; entryId?: string; entry?: SpeechHistoryEntry }>(response)
+  }
+
   /** Render the current locked takes to one audition mixdown. Binary on success, JSON on failure. */
   async voiceDramaPreview(input: { lines: VoiceDramaProject['lines'] }): Promise<Blob> {
     const response = await fetch(VOICE_API.dramaPreview, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
@@ -388,7 +405,7 @@ export class ImageGenApi {
   }
 
   /** Download a drama export ZIP. The route answers binary on success and JSON on failure. */
-  async voiceDramaExport(input: { name: string; lines: VoiceDramaProject['lines'] }): Promise<Blob> {
+  async voiceDramaExport(input: { name: string; lines: VoiceDramaProject['lines']; projectId?: string }): Promise<Blob> {
     const response = await fetch(VOICE_API.dramaExport, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
     if ((response.headers.get('content-type') ?? '').includes('application/zip')) return await response.blob()
     await readEnvelope(response)
@@ -427,6 +444,17 @@ export class ImageGenApi {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt, mode: 'polish' }),
+    })
+    const body = await readEnvelope<{ ok: true; prompt: string }>(response)
+    return body.prompt
+  }
+
+  /** Rewrite a brief into the Figma-style JSON layout prompt for exact design generation. */
+  async enhanceDesignLayout(prompt: string, aspectRatio: string): Promise<string> {
+    const response = await fetch(PROMPT_ENHANCE_API.enhance, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt, mode: 'design', aspectRatio }),
     })
     const body = await readEnvelope<{ ok: true; prompt: string }>(response)
     return body.prompt

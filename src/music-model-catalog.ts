@@ -1,7 +1,7 @@
 /**
  * Internal music routing catalog.
  *
- * The browser never picks `music2` / `ace-step` / `minimax-music3`; it picks a
+ * The browser never picks `music2` / `ace-step` / `minimax-music3` / `ace-music-flash`; it picks a
  * play mode and tier. This module is the one place that translates user intent
  * into an engine, price estimate and provider-shaped metadata, so the routing
  * rules stay testable instead of being scattered through the panel and routes.
@@ -10,7 +10,7 @@
 import type { MusicGenerateRequest, MusicTier } from './protocol.ts'
 
 /** Upstream music engines currently reachable through the gateway. */
-export type MusicEngineId = 'music2' | 'ace-step' | 'minimax-music3'
+export type MusicEngineId = 'music2' | 'ace-step' | 'minimax-music3' | 'ace-music-flash'
 
 export interface MusicRouteDecision {
   model: MusicEngineId
@@ -28,6 +28,7 @@ export const MUSIC_PRICE_CNY: Record<MusicEngineId, number> = {
   music2: 0.12,
   'ace-step': 0.8,
   'minimax-music3': 3,
+  'ace-music-flash': 0.3,
 }
 
 /** YuE2's lyric budget, in CJK-equivalent units. */
@@ -77,6 +78,9 @@ function styleWithVocalLanguage(style: string, vocalLanguage: string | undefined
 export function routeMusic(request: MusicGenerateRequest): MusicRouteDecision {
   const tier = request.tier ?? 'standard'
   const precise = wantsPreciseControl(request)
+  if (request.play === 'song' && tier === 'flash') {
+    return { model: 'ace-music-flash', tier, priceCny: MUSIC_PRICE_CNY['ace-music-flash'], reason: '快成曲 · 快速完整的成曲', precise: false }
+  }
   if (request.play === 'instrumental' || (request.play === 'song' && request.instrumental === true)) {
     return {
       model: 'ace-step',
@@ -108,7 +112,7 @@ export function routeMusic(request: MusicGenerateRequest): MusicRouteDecision {
 }
 
 function isMusicEngineId(value: string | undefined): value is MusicEngineId {
-  return value === 'music2' || value === 'ace-step' || value === 'minimax-music3'
+  return value === 'music2' || value === 'ace-step' || value === 'minimax-music3' || value === 'ace-music-flash'
 }
 
 /**
@@ -147,7 +151,7 @@ export function alternateMusicRequest(request: MusicGenerateRequest): MusicGener
   delete base.priceCny
   if (current === 'music2') return { ...base, upstream: 'ace-step', priceCny: MUSIC_PRICE_CNY['ace-step'] }
   const lowered: MusicGenerateRequest = { ...base, tier: 'standard', upstream: 'music2', priceCny: MUSIC_PRICE_CNY.music2 }
-  if (current === 'ace-step' || current === 'minimax-music3') {
+  if (current === 'ace-step' || current === 'minimax-music3' || current === 'ace-music-flash') {
     delete lowered.durationSeconds
     delete lowered.durationMode
     delete lowered.bpm
@@ -224,6 +228,15 @@ export function validateMusicIntent(request: MusicGenerateRequest): string | und
     return '成曲档不支持 BPM / 调性 / 演唱语言控制：请改用标准档的精控方案，或清空这些参数'
   }
   if (decision.model === 'minimax-music3' && request.durationMode === 'exact') return '成曲档不能保证精确时长：请改用标准档的精控方案，或把时长作为目标长度'
+  if (decision.model === 'ace-music-flash') {
+    if (request.prompt.trim().length > 2000) return '快成曲的风格描述不能超过 2000 字符，请精简后再试'
+    if (lyrics.length > 5000) return '快成曲的歌词不能超过 5000 字符，请精简后再试'
+    if (request.bpm !== undefined || (request.keyScale ?? '').trim() !== '' || (request.vocalLanguage ?? '').trim() !== '') {
+      return '快成曲不支持 BPM / 调性 / 演唱语言控制：请改用标准档，或清空这些参数'
+    }
+    if (request.durationMode === 'exact') return '快成曲不能保证精确时长：请把时长作为目标长度，或改用标准档的精控方案'
+    if (request.durationSeconds !== undefined && request.durationSeconds < 30) return '快成曲的目标时长需要在 30 到 300 秒之间'
+  }
   if (decision.model === 'music2' && lyricUnits(lyrics) > MUSIC2_LYRIC_UNITS_MAX) {
     return `歌词超出当前引擎上限（约 ${MUSIC2_LYRIC_UNITS_MAX} 个中文等效单位），请压缩或拆分`
   }
@@ -234,11 +247,25 @@ export function validateMusicIntent(request: MusicGenerateRequest): string | und
   return undefined
 }
 
-/** Build the provider-specific task body. This is where the three inverted contracts are isolated. */
+/** Build the provider-specific task body. This is where the four inverted contracts are isolated. */
 export function musicTaskBody(request: MusicGenerateRequest, decision: MusicRouteDecision): Record<string, unknown> {
   const lyrics = request.lyrics?.trim() ?? ''
   const style = request.prompt.trim()
   const seed = request.seed
+  if (decision.model === 'ace-music-flash') {
+    const instrumental = request.play === 'instrumental' || request.instrumental === true || lyrics === ''
+    return {
+      model: decision.model,
+      prompt: instrumental ? '[Instrumental]' : lyrics,
+      metadata: {
+        task_type: 't2m',
+        instructions: style,
+        ...instrumental ? { is_instrumental: true } : {},
+        ...typeof request.durationSeconds === 'number' ? { audio_duration: request.durationSeconds } : {},
+        ...seed === undefined ? {} : { seed },
+      },
+    }
+  }
   if (decision.model === 'minimax-music3') {
     return {
       model: decision.model,

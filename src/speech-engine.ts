@@ -183,7 +183,7 @@ async function postSpeechOnce(upstream: SpeechUpstreamConfig, body: Record<strin
     // gateway may have synthesized and charged it. The queue shows that state
     // explicitly instead of hiding it behind a generic network failure.
     throw new SpeechGenError(
-      timeout ? '语音合成请求超过 5 分钟未完成；结果未知，可能已扣费' : (error instanceof Error ? error.message : String(error)),
+      timeout ? '语音合成请求超过 5 分钟未完成；结果未知，请先查看历史，以免重复生成' : (error instanceof Error ? error.message : String(error)),
       timeout ? 'timeout-unknown' : 'network-unknown',
       { retryable: false, unknownOutcome: sent || timeout },
     )

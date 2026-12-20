@@ -142,6 +142,38 @@ const H3_IMAGE_2K_SIZE_BY_RATIO: Readonly<Record<string, string>> = {
 /** 没有比例或比例不在表内时的兜底：2K 档的正方形。 */
 const H3_IMAGE_DEFAULT_SIZE = '2048x2048'
 
+/**
+ * Qwen-Image-Pro 2K delivery sizes. Qwen accepts the four recommended sizes
+ * from its official guide plus free widths/heights, as long as total pixels
+ * stay between 512² and 2048². These entries keep the requested framing while
+ * staying inside that range.
+ */
+const QWEN_IMAGE_SIZE_BY_RATIO: Readonly<Record<string, string>> = {
+  '1:1': '2048x2048',
+  '4:3': '2368x1728',
+  '3:4': '1728x2368',
+  '3:2': '2304x1536',
+  '2:3': '1536x2304',
+  '16:9': '2688x1536',
+  '9:16': '1536x2688',
+  '21:9': '2688x1152',
+}
+
+/** Qwen-Image-Layered 0.1's tested 1024/2048 aspect sizes. */
+const LAYER_SIZE_BY_RATIO: Readonly<Record<string, string>> = {
+  '1:1': '1024x1024',
+  '16:9': '2048x1152',
+  '9:16': '1152x2048',
+  '4:3': '2048x1536',
+  '3:4': '1536x2048',
+  '3:2': '1536x1024',
+  '2:3': '1024x1536',
+  '21:9': '2048x880',
+}
+
+const QWEN_IMAGE_DEFAULT_SIZE = '2048x2048'
+const LAYER_DEFAULT_SIZE = '1024x1024'
+
 /** The panel's aspect ratios mapped to a FRAME size for GIF output.
  *  Every frame shares one image's pixel budget, so the 1024/1536 tiers above
  *  would leave each frame too small to read once 9+ frames are packed in.
@@ -291,6 +323,8 @@ function effectiveParams(request: GenerateRequest): {
   output_format?: string
   frame_count?: number
   frame_duration_ms?: number
+  prompt_extend?: boolean
+  layers?: number
 } {
   const model = wireModel(request)
   // Animated GIF: only gpt-image-2.6 answers this, and only in generation
@@ -333,6 +367,37 @@ function effectiveParams(request: GenerateRequest): {
       size: H3_IMAGE_2K_SIZE_BY_RATIO[request.size] ?? H3_IMAGE_DEFAULT_SIZE,
     }
   }
+  if (modelFamily(model) === 'design-image') {
+    // Design 2 follows the H3 framing table (it accepts explicit 2K sizes).
+    return {
+      model,
+      size: H3_IMAGE_2K_SIZE_BY_RATIO[request.size] ?? H3_IMAGE_DEFAULT_SIZE,
+    }
+  }
+  if (modelFamily(model) === 'qwen-image') {
+    // Qwen's own PE switch defaults to true upstream; we make it explicit so
+    // callers can turn it off when the host prompt enhancer already polished
+    // the text and a second rewrite would drift.
+    return {
+      model,
+      size: QWEN_IMAGE_SIZE_BY_RATIO[request.size] ?? QWEN_IMAGE_DEFAULT_SIZE,
+      prompt_extend: request.promptExtend !== false,
+    }
+  }
+  if (modelFamily(model) === 'image-layers') {
+    if (request.mode !== 'edit') {
+      throw new ImageGenError('图片分层需要先放一张参考图', 'layers-require-reference')
+    }
+    const requested = request.layers ?? 4
+    if (!Number.isInteger(requested) || requested < 2 || requested > 10) {
+      throw new ImageGenError('分层数量需要是 2–10 的整数', 'layers-invalid')
+    }
+    return {
+      model,
+      size: LAYER_SIZE_BY_RATIO[request.size] ?? LAYER_DEFAULT_SIZE,
+      layers: requested,
+    }
+  }
   // OpenAI-compatible endpoints: nearest pixel size, clarity tiers mapped to
   // the quality levels (1k→low / 2k→medium / 4k→high), detail passthrough.
   return {
@@ -355,6 +420,8 @@ function effectiveCount(request: GenerateRequest): number {
   // would be rejected rather than produced.
   if (request.outputFormat === 'gif') return 1
   if (model === 'dall-e-3') return 1
+  // One layered decomposition already yields the composite plus N layers.
+  if (modelFamily(model) === 'image-layers') return 1
   return clampCount(request.n)
 }
 
@@ -1061,7 +1128,11 @@ async function requestOneImage(
     ...(modelScope ? { 'X-ModelScope-Async-Mode': 'true' } : {}),
     // Multipart edits cannot carry the async switch in-body. The header is a
     // new-api extension and harmless to upstreams that ignore unknown headers.
-    ...(request.mode === 'edit' ? { 'X-New-Api-Async': 'true' } : {}),
+    // Exception: design-layer-2's async job path returns only the composite,
+    // dropping the RGBA layers the request paid for. The sync edit response is
+    // the one that carries `data: [composite, ...layers]`, so keep this one
+    // synchronous even though it may hold the request open.
+    ...(request.mode === 'edit' && request.workflow !== 'layers' ? { 'X-New-Api-Async': 'true' } : {}),
   }
   let body: BodyInit
   if (request.mode === 'edit') {
@@ -1102,6 +1173,8 @@ async function requestOneImage(
     if (params.size !== undefined) form.append('size', params.size)
     if (params.quality !== undefined) form.append('quality', params.quality)
     if (params.detail !== undefined) form.append('detail', params.detail)
+    if (params.prompt_extend !== undefined) form.append('prompt_extend', params.prompt_extend ? 'true' : 'false')
+    if (params.layers !== undefined) form.append('layers', String(params.layers))
     body = form
   } else {
     headers['content-type'] = 'application/json'

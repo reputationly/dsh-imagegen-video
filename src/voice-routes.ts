@@ -14,11 +14,12 @@ import type { CanvasBackend } from './routes.ts'
 import type { ClipBgmMixer } from './clip-bgm.ts'
 import { aspectRatioOf, bgmDurationPlan, ClipBgmError, createClipBgmMixer } from './clip-bgm.ts'
 import { publishVideoBytes } from './clip-compose.ts'
-import { VOICE_API, type MusicVideoTarget, type SpeechGenerateRequest, type SpeechModel, type VoiceDramaLine, type VoiceDramaManifest, type VoiceDramaProject, type VoicePreset } from './protocol.ts'
+import { MUSIC_API, VOICE_API, type MusicVideoTarget, type SpeechGenerateRequest, type SpeechModel, type VoiceDramaLine, type VoiceDramaManifest, type VoiceDramaProject, type VoicePreset } from './protocol.ts'
 import { chunkSpeechText } from './speech-text.ts'
 import { estimateSpeechPrice, SPEECH_MODEL_FAMILY, speechModelInfos, validateSpeechRequestShape } from './speech-model-catalog.ts'
-import { clearSpeechHistory, createVoice, listSpeechHistory, listVoiceProjects, listVoices, readProjectAutoVoice, readSpeechFile, readVoiceAudio, reanchorProjectAutoVoice, removeSpeechHistory, removeVoice, removeVoiceProject, saveVoiceProject, updateVoice } from './voice-store.ts'
-import { probeAudioDuration, renderDramaMix, voiceTempDir } from './voice-media.ts'
+import { appendSpeechHistory, clearSpeechHistory, createVoice, listSpeechHistory, listVoiceProjects, listVoices, readProjectAutoVoice, readSpeechFile, readVoiceAudio, reanchorProjectAutoVoice, removeSpeechHistory, removeVoice, removeVoiceProject, saveVoiceProject, updateVoice } from './voice-store.ts'
+import { listMusicHistory, readMusicFile } from './music-store.ts'
+import { mixVoiceWithMusic, probeAudioDuration, renderDramaMix, voiceTempDir } from './voice-media.ts'
 import { computeDramaTimeline, dramaRoleFileName } from './voice-drama.ts'
 import { dramaSrt, shapeSpeechChunk } from './speech-text.ts'
 import { writeZipBuffer } from './zip.ts'
@@ -588,21 +589,104 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
       },
     },
     {
+      kind: 'exact', path: VOICE_API.mixMusic,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST', deps.bindHost)) return
+        const body = await readJsonBody(req)
+        const takeId = typeof body?.takeId === 'string' ? body.takeId : ''
+        const musicEntryId = typeof body?.musicEntryId === 'string' ? body.musicEntryId : ''
+        if (takeId === '' || musicEntryId === '') {
+          json(res, { ok: false, code: 'bad-request', message: '缺少配音或音乐' })
+          return
+        }
+        const take = await resolveTake(takeId)
+        if (take === undefined) {
+          json(res, { ok: false, code: 'voice-take-missing', message: '这条配音已不在本地' })
+          return
+        }
+        const source = (await listSpeechHistory()).find(row => row.id === take.entryId)
+        if (source === undefined) {
+          json(res, { ok: false, code: 'voice-take-missing', message: '这条配音已不在本地' })
+          return
+        }
+        const music = (await listMusicHistory()).find(row => row.id === musicEntryId)
+        const musicAudio = music?.audios[0]
+        const musicName = fileFromUrl(musicAudio?.url, MUSIC_API.file)
+        const musicFile = musicName === undefined ? undefined : await readMusicFile(musicName)
+        if (music === undefined || musicFile === undefined) {
+          json(res, { ok: false, code: 'music-missing', message: '所选音乐已不在本地历史里' })
+          return
+        }
+        const requested = typeof body?.musicVolume === 'number' && Number.isFinite(body.musicVolume) ? body.musicVolume : 0.25
+        const musicVolume = Math.min(1, Math.max(0, requested))
+        const dir = await voiceTempDir()
+        try {
+          const output = path.join(dir, 'voice-bgm.wav')
+          const duration = await probeAudioDuration(take.file.path)
+          await mixVoiceWithMusic(take.file.path, musicFile.path, output, musicVolume, duration)
+          const bytes = await fs.readFile(output)
+          const actual = await probeAudioDuration(output)
+          const saved = await appendSpeechHistory(
+            {
+              purpose: 'speech-bgm',
+              model: 'tts3',
+              text: source.text,
+              candidates: 1,
+              ...source.voiceId === undefined ? {} : { voiceId: source.voiceId },
+            },
+            [{
+              bytes,
+              mime: 'audio/wav',
+              candidate: 1,
+              chunks: 1,
+              ...actual === undefined ? {} : { duration: actual },
+            }],
+            {
+              title: `${source.title} · 配乐`,
+              ...source.roles === undefined ? {} : { roles: source.roles },
+            },
+          )
+          const entry = saved[0]
+          json(res, { ok: true, entryId: entry?.id, entry })
+        } catch (error) {
+          json(res, { ok: false, code: 'voice-music-mix-failed', message: messageOf(error) })
+        } finally {
+          await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+        }
+      },
+    },
+    {
       kind: 'exact', path: VOICE_API.mixVideo,
       handler: async (req, res) => {
         if (!guard(req, res, 'POST', deps.bindHost)) return
         const body = await readJsonBody(req)
         const takeId = typeof body?.takeId === 'string' ? body.takeId : ''
+        const audioAssetId = typeof body?.audioAssetId === 'string' ? body.audioAssetId.trim() : ''
         const mode = body?.mode === 'replace' ? 'replace' as const : body?.mode === 'mix' ? 'mix' as const : undefined
         const target = parseVideoTarget(body?.video)
-        if (takeId === '' || mode === undefined || target === undefined) { json(res, { ok: false, code: 'bad-request', message: '缺少配音、视频或合成方式' }); return }
-        const take = await resolveTake(takeId)
-        if (take === undefined) { json(res, { ok: false, code: 'voice-take-missing', message: '这条配音已不在本地' }); return }
+        if ((takeId === '' && audioAssetId === '') || mode === undefined || target === undefined) { json(res, { ok: false, code: 'bad-request', message: '缺少音频、视频或合成方式' }); return }
+        let audioPath: string | undefined
+        let tempDir: string | undefined
+        if (takeId !== '') {
+          const take = await resolveTake(takeId)
+          if (take === undefined) { json(res, { ok: false, code: 'voice-take-missing', message: '这条配音已不在本地' }); return }
+          audioPath = take.file.path
+        } else {
+          const asset = canvas?.readAsset === undefined ? undefined : await canvas.readAsset(audioAssetId)
+          if (asset === undefined || !asset.mime.toLowerCase().startsWith('audio/')) {
+            json(res, { ok: false, code: 'audio-asset-missing', message: '这段画布音频已经不可用，无法配到视频' })
+            return
+          }
+          tempDir = await voiceTempDir()
+          const extension = asset.mime.includes('wav') ? '.wav' : asset.mime.includes('mpeg') ? '.mp3' : asset.mime.includes('mp4') ? '.m4a' : '.audio'
+          audioPath = path.join(tempDir, `canvas-audio${extension}`)
+          await fs.writeFile(audioPath, asset.data)
+        }
         try {
           const source = await bgm.probe(target.url)
-          const speechSeconds = await bgm.probeAudioSeconds(take.file.path)
+          const speechSeconds = await bgm.probeAudioSeconds(audioPath)
           const plan = bgmDurationPlan({ videoSeconds: source.probe.durationSeconds, videoHasAudio: source.probe.hasAudio, musicSeconds: speechSeconds, mode })
-          const rendered = await bgm.render({ videoPath: source.path, musicPath: take.file.path, plan })
+          const rendered = await bgm.render({ videoPath: source.path, musicPath: audioPath, plan })
           if (!rendered.hasAudio) throw new ClipBgmError('bgm-encode-failed', '合成结果没有音轨，已放弃写入视频历史')
           const published = await publishVideoBytes({
             prompt: '配音合成',
@@ -617,6 +701,8 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
         } catch (error) {
           if (error instanceof ClipBgmError) json(res, { ok: false, code: error.code, message: error.message })
           else json(res, { ok: false, code: 'voice-video-mix-failed', message: messageOf(error) })
+        } finally {
+          if (tempDir !== undefined) await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
         }
       },
     },
@@ -705,12 +791,43 @@ export function makeVoiceRoutes(deps: VoiceRoutesDeps): WebRoute[] {
               roles,
             }
             entries.push({ name: 'manifest.json', data: Buffer.from(JSON.stringify({ ...manifest, warnings: timeline.warnings }, null, 2), 'utf8') })
+            // A finished drama is a real artifact, not just a download. Keep the
+            // mixdown in the same history as dubbing takes so the shared rail,
+            // canvas import and "use as" actions can reach it later. A history
+            // write failure must not cost the user the ZIP they just exported.
+            let historyEntryId: string | undefined
+            try {
+              const mixBytes = await fs.readFile(mixPath)
+              const duration = await probeAudioDuration(mixPath).catch(() => undefined)
+              const saved = await appendSpeechHistory({
+                purpose: 'drama-final',
+                model: 'tts3',
+                text: timeline.rows.map(row => `${row.line.role}：${row.line.text}`).join('\n'),
+                candidates: 1,
+                ...typeof body?.projectId === 'string' && body.projectId.trim() !== '' ? { projectId: body.projectId.trim().slice(0, 120) } : {},
+              }, [{
+                bytes: mixBytes,
+                mime: 'audio/wav',
+                candidate: 1,
+                chunks: 1,
+                ...duration === undefined ? {} : { duration },
+              }], {
+                title: name,
+                roles: manifest.roles,
+                takeIds: timeline.rows.flatMap(row => row.line.takeId === undefined ? [] : [row.line.takeId]),
+                warnings: timeline.warnings,
+              })
+              historyEntryId = saved[0]?.id
+            } catch {
+              // The ZIP is still valid; the history entry can be re-created by exporting again.
+            }
             const zip = writeZipBuffer(entries)
             res.writeHead(200, {
               'content-type': 'application/zip',
               'content-length': zip.byteLength,
               'content-disposition': `attachment; filename="voice-drama-${Date.now()}.zip"`,
               'cache-control': 'no-store',
+              ...historyEntryId === undefined ? {} : { 'x-voice-history-id': historyEntryId },
             })
             res.end(zip)
           } finally {

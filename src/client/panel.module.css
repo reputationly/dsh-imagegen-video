@@ -1762,6 +1762,67 @@
   min-width: 0;
 }
 
+/* The 生图 shelf: secondary playbooks sit one level below the modality tabs,
+ * in a quiet horizontal strip so 电商 / 复刻 / 上衣 / 详情页 read as siblings
+ * rather than competing with 视频 / 音乐 / 语音 for the primary row. */
+.imagePlayNav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-width: 0;
+  padding: 4px;
+  overflow-x: auto;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.imagePlayNav::-webkit-scrollbar {
+  display: none;
+}
+
+.imagePlayLead {
+  flex: none;
+  padding: 0 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 26px;
+  white-space: nowrap;
+}
+
+.imagePlayTab {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 26px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.imagePlayTab:hover,
+.imagePlayTab[aria-selected='true'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.imagePlayTab[aria-selected='true'] {
+  background: var(--dsw-alias-bg-layer-3);
+  font-weight: 500;
+}
+
+.imagePlayTab:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
 .chatToggle {
   /* Without these two the header's flex row squeezed the label onto two lines
      (「对」/「话」) before the nav gave up any width of its own. */
@@ -1793,6 +1854,16 @@
 
 .modeTabs {
   width: 100%;
+}
+
+/* Four image modes now share the config column (文生图 / 图生图 / 精确生图 /
+ * 图片分层). The primitive's default horizontal padding makes the row wider
+ * than the column, hiding the last tab. Keep the same control, just tighten
+ * the tabs so all four stay visible without horizontal scrolling. */
+.modeTabs [role='tab'] {
+  min-width: 0;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 /* --- reference image upload (edit mode) ---------------------------------------- */
@@ -1925,6 +1996,52 @@
 .promptCount[data-over] {
   color: var(--dsw-alias-state-error-primary, #e5484d);
   font-weight: 600;
+}
+
+/* Exact design uses a prose brief plus the editable Figma-style JSON prompt. */
+.exactField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exactJson {
+  width: 100%;
+  min-height: 180px;
+  max-height: 46vh;
+  padding: 9px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  outline: none;
+  resize: vertical;
+  box-sizing: border-box;
+  tab-size: 2;
+}
+
+.exactJson:focus-visible {
+  border-color: var(--dsw-alias-brand-primary);
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.exactJson::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.layerCountInput {
+  width: 84px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
 }
 
 /* --- parameter groups ----------------------------------------------------------- */
@@ -3304,6 +3421,53 @@
   background: var(--dsw-alias-bg-layer-2);
 }
 
+.videoUpscale {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.videoUpscalePreview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.videoUpscalePreview video {
+  width: 100%;
+  max-height: 220px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.videoUpscaleMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
+.videoUpscalePreview button {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.videoUpscalePreview button:hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 .videoFramePreview button,
 .videoTask button,
 .videoHistoryMeta button {
@@ -3665,6 +3829,18 @@
      sidebar host, outside the panel subtree. Without this the 1px ring adds
      2px to the box and a clip's glyph slot measures 54×54 beside a still's
      52×52 in the same list. */
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+/* Music and speech rows use the same 52×52 fallback slot as a clip with no
+   poster. They are not video: the note / waveform glyph makes that clear. */
+.historyThumbPlaceholder[data-audio-thumb] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-bg-layer-2);
   box-sizing: border-box;
   border: 1px solid var(--dsw-alias-border-l1);
 }

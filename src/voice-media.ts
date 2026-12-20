@@ -204,6 +204,41 @@ export async function renderDramaMix(lines: readonly DramaTimelineInput[], outpu
   await run(ffmpeg, buildDramaMixArgs(lines, outputFile, role))
 }
 
+/** Build the ffmpeg argv for layering a looping music bed under a voice take. */
+export function buildVoiceMusicMixArgs(
+  voiceFile: string,
+  musicFile: string,
+  outputFile: string,
+  musicVolume = 0.25,
+  durationSeconds?: number,
+): string[] {
+  const volume = Number.isFinite(musicVolume) ? Math.min(2, Math.max(0, musicVolume)) : 0.25
+  const args = [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-i', voiceFile,
+    '-stream_loop', '-1', '-i', musicFile,
+    '-filter_complex', `[1:a]volume=${volume.toFixed(3)}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix]`,
+    '-map', '[mix]', '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+  ]
+  if (durationSeconds !== undefined && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    args.push('-t', durationSeconds.toFixed(3))
+  }
+  args.push(outputFile)
+  return args
+}
+
+/** Mix a looping background music track under a voice take, locally. */
+export async function mixVoiceWithMusic(
+  voiceFile: string,
+  musicFile: string,
+  outputFile: string,
+  musicVolume = 0.25,
+  durationSeconds?: number,
+): Promise<void> {
+  const { ffmpeg } = tools()
+  await run(ffmpeg, buildVoiceMusicMixArgs(voiceFile, musicFile, outputFile, musicVolume, durationSeconds))
+}
+
 /** Create one temporary directory the caller must remove. */
 export async function voiceTempDir(): Promise<string> {
   return await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-voice-'))
